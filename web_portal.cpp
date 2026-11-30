@@ -20,6 +20,9 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   .stat-val { font-size: 1.3rem; font-weight: 700; color: var(--accent); }
   .stat-lbl { font-size: 0.72rem; color: #94a3b8; margin-top: 2px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .finger-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 10px; text-align: center; }
+  .finger-box { background: #0f172a; border-radius: 8px; padding: 8px 4px; }
+  .finger-box span { display: block; font-size: 0.75rem; color: #cbd5e1; margin-bottom: 4px; font-weight: 600; }
   button { background: #334155; color: white; border: none; padding: 10px 12px; border-radius: 8px; font-weight: 600; cursor: pointer; flex: 1; font-size: 0.82rem; }
   button.active { background: var(--green); color: #052e16; }
   button.primary { background: var(--accent); color: #0f172a; }
@@ -27,7 +30,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   label { display: block; font-size: 0.82rem; color: #cbd5e1; margin-top: 12px; margin-bottom: 4px; }
   input[type=range] { width: 100%; accent-color: var(--accent); }
   input[type=number] { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: white; font-size: 0.9rem; }
-  input[type=color] { width: 56px; height: 36px; border: none; background: transparent; cursor: pointer; padding: 0; }
+  input[type=color] { width: 44px; height: 34px; border: none; background: transparent; cursor: pointer; padding: 0; }
   input[type=file] { width: 100%; padding: 10px; background: #0f172a; border: 1px dashed #475569; border-radius: 8px; color: #cbd5e1; }
   #log { font-size: 0.8rem; color: #94a3b8; margin-top: 8px; }
 </style>
@@ -48,13 +51,18 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </div>
 
   <div class="card">
-    <div class="card-title">2. Tryb pracy i jasność główna</div>
+    <div class="card-title">2. Tryb pracy, tempo i jasność główna</div>
     <div class="row">
       <button id="btnWait" onclick="sendCtrl('mode=0')">WAIT</button>
       <button id="btnFlow" onclick="sendCtrl('mode=1')">FLOW</button>
       <button id="btnLive" onclick="sendCtrl('mode=2')">LIVE</button>
       <button class="primary" onclick="sendCtrl('cmd=reset')">RESTART</button>
     </div>
+
+    <label>Tempo utworu: <b id="bpmLbl">120</b> BPM</label>
+    <input type="range" id="bpmSlider" min="50" max="200" step="5" value="120"
+           oninput="bpmDragging=true; document.getElementById('bpmLbl').innerText=this.value"
+           onchange="sendCtrl('bpm='+this.value); bpmDragging=false">
 
     <label>Jasność główna LED: <b id="briLbl">50</b></label>
     <input type="range" id="briSlider" min="5" max="200" value="50"
@@ -99,7 +107,26 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </div>
 
   <div class="card">
-    <div class="card-title">5. Zakres klawiatury</div>
+    <div class="card-title">5. Wskazówki dydaktyczne LED (nauczyciel)</div>
+    <div class="row">
+      <button id="btnFin" onclick="toggleFlag('fin')">PALCE (1-5): WYŁ</button>
+      <button id="btnDur" onclick="toggleFlag('dur')">DŁUGOŚĆ NUT: WYŁ</button>
+      <button id="btnVel" onclick="toggleFlag('vel')">DYNAMIKA VEL: WYŁ</button>
+      <button id="btnHold" onclick="toggleFlag('hold')">CZAS TRZYMANIA: WŁ</button>
+    </div>
+
+    <label>Kolory palców 1–5 (1 = kciuk, 5 = mały):</label>
+    <div class="finger-grid">
+      <div class="finger-box"><span>P1</span><input type="color" id="finCol1" value="#ffb428" onchange="applyFingerColor(1)"></div>
+      <div class="finger-box"><span>P2</span><input type="color" id="finCol2" value="#32b4ff" onchange="applyFingerColor(2)"></div>
+      <div class="finger-box"><span>P3</span><input type="color" id="finCol3" value="#b432ff" onchange="applyFingerColor(3)"></div>
+      <div class="finger-box"><span>P4</span><input type="color" id="finCol4" value="#ff8c28" onchange="applyFingerColor(4)"></div>
+      <div class="finger-box"><span>P5</span><input type="color" id="finCol5" value="#ff3ca0" onchange="applyFingerColor(5)"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-title">6. Zakres klawiatury</div>
     <div class="row">
       <div style="flex:1;">
         <label style="margin-top:0;">Pierwsza nuta MIDI (C2=36)</label>
@@ -117,7 +144,8 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </div>
 
 <script>
-let curRgb = false, curBl = true;
+let curRgb = false, curBl = true, bpmDragging = false, colorEditing = false;
+let flags = { fin: false, dur: false, vel: false, hold: true };
 
 function sendCtrl(query) {
   fetch('/api/ctrl?' + query).then(pollState);
@@ -131,9 +159,18 @@ function toggleBacklight() {
   sendCtrl('bl=' + (curBl ? 0 : 1));
 }
 
+function toggleFlag(key) {
+  sendCtrl(key + '=' + (flags[key] ? 0 : 1));
+}
+
 function hexToRgb(hex) {
   const n = parseInt(hex.slice(1), 16);
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+function rgbToHex(r, g, b) {
+  const toH = v => Math.max(0, Math.min(255, v | 0)).toString(16).padStart(2, '0');
+  return '#' + toH(r) + toH(g) + toH(b);
 }
 
 function applyBacklightColor() {
@@ -144,6 +181,13 @@ function applyBacklightColor() {
 function applyLiveColor() {
   const c = hexToRgb(document.getElementById('liveColor').value);
   sendCtrl(`liver=${c.r}&liveg=${c.g}&liveb=${c.b}`);
+}
+
+function applyFingerColor(idx) {
+  colorEditing = true;
+  const c = hexToRgb(document.getElementById('finCol' + idx).value);
+  fetch(`/api/ctrl?f${idx}r=${c.r}&f${idx}g=${c.g}&f${idx}b=${c.b}`)
+    .finally(() => { setTimeout(() => { colorEditing = false; pollState(); }, 400); });
 }
 
 function applyKeys() {
@@ -157,6 +201,11 @@ function pollState() {
     const modes = ['WAIT', 'FLOW', 'LIVE'];
     curRgb = !!d.rgb;
     curBl  = !!d.bl;
+    flags.fin  = !!d.fin;
+    flags.dur  = !!d.dur;
+    flags.vel  = !!d.vel;
+    flags.hold = (d.hold === undefined) ? true : !!d.hold;
+
     document.getElementById('scoreVal').innerText = d.mode === 2 ? '—' : d.score;
     document.getElementById('modeVal').innerText = modes[d.mode] || 'WAIT';
     document.getElementById('fbVal').innerText = d.fb;
@@ -170,6 +219,29 @@ function pollState() {
     document.getElementById('btnEffSolid').className = d.liveeff === 0 ? 'active' : '';
     document.getElementById('btnEffFade').className = d.liveeff === 1 ? 'active' : '';
     document.getElementById('btnEffRipple').className = d.liveeff === 2 ? 'active' : '';
+
+    document.getElementById('btnFin').className = flags.fin ? 'active' : '';
+    document.getElementById('btnFin').innerText = 'PALCE (1-5): ' + (flags.fin ? 'WŁ' : 'WYŁ');
+    document.getElementById('btnDur').className = flags.dur ? 'active' : '';
+    document.getElementById('btnDur').innerText = 'DŁUGOŚĆ NUT: ' + (flags.dur ? 'WŁ' : 'WYŁ');
+    document.getElementById('btnVel').className = flags.vel ? 'active' : '';
+    document.getElementById('btnVel').innerText = 'DYNAMIKA VEL: ' + (flags.vel ? 'WŁ' : 'WYŁ');
+    document.getElementById('btnHold').className = flags.hold ? 'active' : '';
+    document.getElementById('btnHold').innerText = 'CZAS TRZYMANIA: ' + (flags.hold ? 'WŁ' : 'WYŁ');
+
+    if (!colorEditing && Array.isArray(d.fcols) && d.fcols.length === 5) {
+      for (let i = 0; i < 5; i++) {
+        const rgb = d.fcols[i];
+        if (Array.isArray(rgb) && rgb.length === 3) {
+          document.getElementById('finCol' + (i + 1)).value = rgbToHex(rgb[0], rgb[1], rgb[2]);
+        }
+      }
+    }
+
+    if (!bpmDragging && typeof d.bpm === 'number') {
+      document.getElementById('bpmSlider').value = d.bpm;
+      document.getElementById('bpmLbl').innerText = d.bpm;
+    }
   }).catch(()=>{});
 }
 setInterval(pollState, 800);
@@ -226,11 +298,11 @@ async function handleMidiUpload(file) {
         const sec = (tick / division) * (tempoUs / 1000000.0);
 
         if (type === 0x90 && d2 > 0) {
-          active[d1] = sec;
+          active[d1] = { sec: sec, vel: d2 };
         } else if (type === 0x80 || (type === 0x90 && d2 === 0)) {
           if (active[d1] !== undefined) {
-            const dur = Math.max(0.12, sec - active[d1]);
-            rawNotes.push({ n: d1, s: active[d1], d: dur });
+            const dur = Math.max(0.12, sec - active[d1].sec);
+            rawNotes.push({ n: d1, s: active[d1].sec, d: dur, v: active[d1].vel });
             delete active[d1];
           }
         }
@@ -245,7 +317,7 @@ async function handleMidiUpload(file) {
 
   const offset = sliced[0].s;
   const beatDur = (tempoUs / 1000000.0).toFixed(3);
-  const payload = beatDur + ';' + sliced.map(x => `${x.n},${(x.s - offset).toFixed(3)},${x.d.toFixed(3)}`).join('|');
+  const payload = beatDur + ';' + sliced.map(x => `${x.n},${(x.s - offset).toFixed(3)},${x.d.toFixed(3)},${x.v}`).join('|');
 
   const res = await fetch('/api/song', { method: 'POST', body: payload });
   if (res.ok) log.innerText = `Załadowano ${sliced.length} nut z "${file.name}".`;
@@ -284,15 +356,26 @@ void WebPortal::handleRoot() {
 
 void WebPortal::handleState() {
   if (!_state) return;
-  char buf[192];
+  uint16_t bpm = _engine ? _engine->getBpm() : 120;
+  char buf[420];
   snprintf(buf, sizeof(buf),
-           "{\"score\":%ld,\"mode\":%u,\"fb\":\"%s\",\"rgb\":%u,\"bl\":%u,\"liveeff\":%u}",
+           "{\"score\":%ld,\"mode\":%u,\"fb\":\"%s\",\"rgb\":%u,\"bl\":%u,\"liveeff\":%u,\"bpm\":%u,\"fin\":%u,\"dur\":%u,\"vel\":%u,\"hold\":%u,\"fcols\":[[%u,%u,%u],[%u,%u,%u],[%u,%u,%u],[%u,%u,%u],[%u,%u,%u]]}",
            (long)_state->score,
            _state->gameMode,
            _state->feedbackText,
            _state->rgbEnabled ? 1 : 0,
            _state->backlightEnabled ? 1 : 0,
-           _state->liveEffect);
+           _state->liveEffect,
+           (unsigned)bpm,
+           _state->fingerColorEnabled ? 1 : 0,
+           _state->durationColorEnabled ? 1 : 0,
+           _state->accentCueEnabled ? 1 : 0,
+           _state->holdCueEnabled ? 1 : 0,
+           _state->fingerR[0], _state->fingerG[0], _state->fingerB[0],
+           _state->fingerR[1], _state->fingerG[1], _state->fingerB[1],
+           _state->fingerR[2], _state->fingerG[2], _state->fingerB[2],
+           _state->fingerR[3], _state->fingerG[3], _state->fingerB[3],
+           _state->fingerR[4], _state->fingerG[4], _state->fingerB[4]);
   _server.send(200, "application/json", buf);
 }
 
@@ -305,6 +388,10 @@ void WebPortal::handleControl() {
     if (newMode != MODE_LIVE) {
       _engine->resetSong();
     }
+  }
+  if (_server.hasArg("bpm")) {
+    uint16_t bpm = (uint16_t)constrain(_server.arg("bpm").toInt(), 50, 200);
+    _engine->setBpm(bpm);
   }
   if (_server.hasArg("bri")) {
     _state->ledBrightness = (uint8_t)constrain(_server.arg("bri").toInt(), 5, 255);
@@ -344,6 +431,27 @@ void WebPortal::handleControl() {
   }
   if (_server.hasArg("fadem")) {
     _state->liveFadeMs = (uint16_t)constrain(_server.arg("fadem").toInt(), 150, 2000);
+  }
+  if (_server.hasArg("fin")) {
+    _state->fingerColorEnabled = (_server.arg("fin").toInt() != 0);
+  }
+  if (_server.hasArg("dur")) {
+    _state->durationColorEnabled = (_server.arg("dur").toInt() != 0);
+  }
+  if (_server.hasArg("vel")) {
+    _state->accentCueEnabled = (_server.arg("vel").toInt() != 0);
+  }
+  if (_server.hasArg("hold")) {
+    _state->holdCueEnabled = (_server.arg("hold").toInt() != 0);
+  }
+  for (uint8_t i = 0; i < 5; i++) {
+    char kr[6], kg[6], kb[6];
+    snprintf(kr, sizeof(kr), "f%ur", (unsigned)(i + 1));
+    snprintf(kg, sizeof(kg), "f%ug", (unsigned)(i + 1));
+    snprintf(kb, sizeof(kb), "f%ub", (unsigned)(i + 1));
+    if (_server.hasArg(kr)) _state->fingerR[i] = (uint8_t)constrain(_server.arg(kr).toInt(), 0, 255);
+    if (_server.hasArg(kg)) _state->fingerG[i] = (uint8_t)constrain(_server.arg(kg).toInt(), 0, 255);
+    if (_server.hasArg(kb)) _state->fingerB[i] = (uint8_t)constrain(_server.arg(kb).toInt(), 0, 255);
   }
   if (_server.hasArg("start")) {
     _state->midiStart = (uint8_t)constrain(_server.arg("start").toInt(), 0, 127);
@@ -385,10 +493,18 @@ void WebPortal::handleUploadSong() {
 
     int c1 = token.indexOf(',');
     int c2 = token.indexOf(',', c1 + 1);
+    int c3 = (c2 > c1) ? token.indexOf(',', c2 + 1) : -1;
     if (c1 > 0 && c2 > c1) {
       parsed[count].note      = (uint8_t)token.substring(0, c1).toInt();
       parsed[count].startTime = token.substring(c1 + 1, c2).toFloat();
-      parsed[count].duration  = token.substring(c2 + 1).toFloat();
+      if (c3 > c2) {
+        parsed[count].duration = token.substring(c2 + 1, c3).toFloat();
+        int rawVel = token.substring(c3 + 1).toInt();
+        parsed[count].velocity = (uint8_t)constrain(rawVel, 1, 127);
+      } else {
+        parsed[count].duration = token.substring(c2 + 1).toFloat();
+        parsed[count].velocity = 90;
+      }
       parsed[count].durClass  = 0;
       parsed[count].hit       = false;
       count++;

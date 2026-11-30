@@ -11,6 +11,13 @@ static constexpr uint16_t OVERTIME_BLINK_HALF_MS  = 120;
 static constexpr uint16_t EARLY_BLINK_HALF_MS     = 70;
 static constexpr float    RIPPLE_MAX_RADIUS       = 10.0f;
 
+static uint8_t applyVelocityScale(const SystemState* st, uint8_t baseVal, uint8_t vel) {
+  if (!st || !st->accentCueEnabled) return baseVal;
+  if (vel >= 100) return (uint8_t)constrain((int)baseVal + ((255 - (int)baseVal) * 35) / 100, 10, 255);
+  if (vel < 65)   return (uint8_t)constrain(((int)baseVal * 65) / 100, 6, 255);
+  return baseVal;
+}
+
 void LedController::begin(SystemState* state) {
   _state = state;
   strip.begin();
@@ -82,6 +89,11 @@ void LedController::update() {
     uint32_t rate = (uint32_t)spd * (uint32_t)spd;
     uint16_t baseHue = (uint16_t)(((tMs * rate) / 12) + ((uint16_t)note * 2400) + ((uint16_t)subPixelOffset * 2500)) & 0xFFFF;
     return strip.gamma32(strip.ColorHSV(baseHue, 255, 255));
+  };
+
+  auto getFingerColor = [&](uint8_t finger) -> uint32_t {
+    uint8_t fIdx = (uint8_t)constrain((int)finger - 1, 0, 4);
+    return strip.Color(_state->fingerR[fIdx], _state->fingerG[fIdx], _state->fingerB[fIdx]);
   };
 
   // 0. Backlight: zawsze niezalezny od RGB (staly kolor + wlasna jasnosc)
@@ -167,8 +179,20 @@ void LedController::update() {
     if (f.upcomingKeys[note]) {
       int idx = noteToLedIndex(note);
       if (idx >= 0) {
-        setA(idx, strip.Color(80, 40, 0));
-        setB(idx, scaleColor(getDurationColor(f.upcomingCls[note]), PREVIEW_DIM));
+        uint8_t upScale = applyVelocityScale(_state, PREVIEW_DIM, f.upcomingVel[note]);
+        uint32_t baseA = strip.Color(80, 40, 0);
+        uint32_t baseB = getDurationColor(f.upcomingCls[note]);
+
+        if (_state->fingerColorEnabled) {
+          uint32_t finCol = getFingerColor(f.upcomingFin[note]);
+          baseA = finCol;
+          baseB = finCol;
+        } else if (_state->durationColorEnabled) {
+          baseA = baseB;
+        }
+
+        setA(idx, scaleColor(baseA, upScale));
+        setB(idx, scaleColor(baseB, upScale));
       }
     }
   }
@@ -187,25 +211,27 @@ void LedController::update() {
   }
 
   // 3. Trzymane nuty (RGB tylko na trzymanym klawiszu)
-  for (uint8_t i = 0; i < f.heldCount; i++) {
-    const HeldNoteVisual& h = f.heldNotes[i];
-    int idx = noteToLedIndex(h.note);
-    if (idx < 0) continue;
+  if (_state->holdCueEnabled) {
+    for (uint8_t i = 0; i < f.heldCount; i++) {
+      const HeldNoteVisual& h = f.heldNotes[i];
+      int idx = noteToLedIndex(h.note);
+      if (idx < 0) continue;
 
-    if (h.state == HOLD_STATE_HOLD) {
-      uint32_t colA = _state->rgbEnabled ? getKeyRainbowColor(h.note, 0, now) : DEFAULT_HOLD_COLOR;
-      uint32_t colB = _state->rgbEnabled ? getKeyRainbowColor(h.note, 1, now) : DEFAULT_HOLD_COLOR;
-      setA(idx, colA);
-      setB(idx, scaleColor(colB, beatBrightness(h.phasePct)));
-    } else if (h.state == HOLD_STATE_RELEASE_NOW) {
-      if (blinkOn(RELEASE_BLINK_HALF_MS)) {
-        setA(idx, STOP_COLOR);
-        setB(idx, STOP_COLOR);
-      }
-    } else if (h.state == HOLD_STATE_OVER_BLINK) {
-      if (blinkOn(OVERTIME_BLINK_HALF_MS)) {
-        setA(idx, STOP_COLOR);
-        setB(idx, STOP_COLOR);
+      if (h.state == HOLD_STATE_HOLD) {
+        uint32_t colA = _state->rgbEnabled ? getKeyRainbowColor(h.note, 0, now) : DEFAULT_HOLD_COLOR;
+        uint32_t colB = _state->rgbEnabled ? getKeyRainbowColor(h.note, 1, now) : DEFAULT_HOLD_COLOR;
+        setA(idx, colA);
+        setB(idx, scaleColor(colB, beatBrightness(h.phasePct)));
+      } else if (h.state == HOLD_STATE_RELEASE_NOW) {
+        if (blinkOn(RELEASE_BLINK_HALF_MS)) {
+          setA(idx, STOP_COLOR);
+          setB(idx, STOP_COLOR);
+        }
+      } else if (h.state == HOLD_STATE_OVER_BLINK) {
+        if (blinkOn(OVERTIME_BLINK_HALF_MS)) {
+          setA(idx, STOP_COLOR);
+          setB(idx, STOP_COLOR);
+        }
       }
     }
   }
@@ -216,8 +242,21 @@ void LedController::update() {
     if (idx >= 0) {
       float angle = (now % 600) * (2.0f * PI / 600.0f);
       uint8_t pulse = (uint8_t)(137.0f + 117.0f * sinf(angle));
-      setA(idx, strip.Color(0, pulse, 0));
-      setB(idx, getDurationColor(f.hintCls));
+      pulse = applyVelocityScale(_state, pulse, f.hintVel);
+
+      uint32_t colA = strip.Color(0, pulse, 0);
+      uint32_t colB = getDurationColor(f.hintCls);
+
+      if (_state->fingerColorEnabled) {
+        uint32_t finCol = getFingerColor(f.hintFinger);
+        colA = scaleColor(finCol, pulse);
+        colB = scaleColor(finCol, pulse);
+      } else if (_state->durationColorEnabled) {
+        colA = scaleColor(colB, pulse);
+      }
+
+      setA(idx, colA);
+      setB(idx, colB);
     }
   }
 

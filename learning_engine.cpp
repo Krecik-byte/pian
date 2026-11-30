@@ -30,28 +30,28 @@ void LearningEngine::begin(SystemState* state) {
 
 void LearningEngine::loadDefaultSong() {
   static const SongNote demo[] = {
-    {60, 0.50f, 0.45f, 0, false},
-    {62, 1.05f, 0.45f, 0, false},
-    {64, 1.60f, 0.45f, 0, false},
-    {65, 2.15f, 0.45f, 0, false},
-    {67, 2.70f, 0.90f, 0, false},
-    {67, 3.70f, 0.90f, 0, false},
-    {69, 4.70f, 0.45f, 0, false},
-    {69, 5.20f, 0.45f, 0, false},
-    {69, 5.70f, 0.45f, 0, false},
-    {69, 6.20f, 0.45f, 0, false},
-    {67, 6.70f, 1.10f, 0, false},
-    {65, 7.90f, 0.45f, 0, false},
-    {65, 8.40f, 0.45f, 0, false},
-    {65, 8.90f, 0.45f, 0, false},
-    {65, 9.40f, 0.45f, 0, false},
-    {64, 9.90f, 0.90f, 0, false},
-    {64, 10.90f, 0.90f, 0, false},
-    {62, 11.90f, 0.45f, 0, false},
-    {62, 12.40f, 0.45f, 0, false},
-    {62, 12.90f, 0.45f, 0, false},
-    {62, 13.40f, 0.45f, 0, false},
-    {60, 13.90f, 1.20f, 0, false}
+    {60, 0.50f, 0.45f, 0, 95,  false},
+    {62, 1.05f, 0.45f, 0, 85,  false},
+    {64, 1.60f, 0.45f, 0, 90,  false},
+    {65, 2.15f, 0.45f, 0, 85,  false},
+    {67, 2.70f, 0.90f, 0, 110, false},
+    {67, 3.70f, 0.90f, 0, 95,  false},
+    {69, 4.70f, 0.45f, 0, 105, false},
+    {69, 5.20f, 0.45f, 0, 80,  false},
+    {69, 5.70f, 0.45f, 0, 90,  false},
+    {69, 6.20f, 0.45f, 0, 80,  false},
+    {67, 6.70f, 1.10f, 0, 112, false},
+    {65, 7.90f, 0.45f, 0, 100, false},
+    {65, 8.40f, 0.45f, 0, 85,  false},
+    {65, 8.90f, 0.45f, 0, 90,  false},
+    {65, 9.40f, 0.45f, 0, 80,  false},
+    {64, 9.90f, 0.90f, 0, 105, false},
+    {64, 10.90f, 0.90f, 0, 90, false},
+    {62, 11.90f, 0.45f, 0, 100, false},
+    {62, 12.40f, 0.45f, 0, 85,  false},
+    {62, 12.90f, 0.45f, 0, 90,  false},
+    {62, 13.40f, 0.45f, 0, 80,  false},
+    {60, 13.90f, 1.20f, 0, 115, false}
   };
   _noteCount = sizeof(demo) / sizeof(demo[0]);
   memcpy(_notes, demo, sizeof(demo));
@@ -70,6 +70,41 @@ bool LearningEngine::loadCustomSong(const SongNote* notes, uint16_t count, float
   resetSong();
   setFeedback("NOWY UTWOR!", 1200);
   return true;
+}
+
+uint16_t LearningEngine::getBpm() const {
+  float safeBeat = max(0.05f, _beatDuration);
+  uint16_t bpm = (uint16_t)lroundf(60.0f / safeBeat);
+  return (uint16_t)constrain((int)bpm, 50, 200);
+}
+
+void LearningEngine::setBpm(uint16_t bpm) {
+  uint16_t clamped = (uint16_t)constrain((int)bpm, 50, 200);
+  float oldBeat = max(0.05f, _beatDuration);
+  float newBeat = 60.0f / (float)clamped;
+  float ratio   = newBeat / oldBeat;
+
+  for (uint16_t i = 0; i < _noteCount; i++) {
+    _notes[i].startTime *= ratio;
+    _notes[i].duration  *= ratio;
+  }
+  for (uint8_t i = 0; i < 16; i++) {
+    if (_held[i].active) {
+      _held[i].expectedEnd *= ratio;
+      _held[i].beatDuration = newBeat;
+    }
+  }
+
+  _virtualTime  *= ratio;
+  _waitElapsedS *= ratio;
+  _beatDuration  = newBeat;
+
+  computeDurationClasses();
+  computeSongDuration();
+
+  char msg[18];
+  snprintf(msg, sizeof(msg), "BPM: %u", (unsigned)clamped);
+  setFeedback(msg, 800);
 }
 
 void LearningEngine::computeDurationClasses() {
@@ -139,6 +174,23 @@ int LearningEngine::findFirstUnhitNoteIndex() const {
 bool LearningEngine::isInCurrentGroup(uint16_t idx, int anchorIdx) const {
   if (anchorIdx < 0 || idx >= _noteCount) return false;
   return fabsf(_notes[idx].startTime - _notes[anchorIdx].startTime) <= CHORD_TIME_TOL_S;
+}
+
+static uint8_t computeFingerForNote(const SongNote* notes, uint16_t noteCount, int anchorIdx, uint16_t targetIdx) {
+  if (!notes || anchorIdx < 0 || targetIdx >= noteCount) return 1;
+  uint8_t targetNote = notes[targetIdx].note;
+  bool targetLeft = (targetNote < HAND_SPLIT_MIDI);
+
+  uint8_t rank = 1;
+  for (uint16_t i = (uint16_t)anchorIdx; i < noteCount; i++) {
+    if (fabsf(notes[i].startTime - notes[anchorIdx].startTime) > CHORD_TIME_TOL_S) break;
+    if (notes[i].hit) continue;
+    bool iLeft = (notes[i].note < HAND_SPLIT_MIDI);
+    if (iLeft == targetLeft && notes[i].note < targetNote) {
+      rank++;
+    }
+  }
+  return (uint8_t)constrain((int)rank, 1, 5);
 }
 
 void LearningEngine::updateHandHint(int anchorIdx) {
@@ -236,7 +288,7 @@ void LearningEngine::update(float dt) {
 
   for (uint8_t i = 0; i < 16; i++) {
     if (_held[i].active && !_held[i].overtimeLogged) {
-      if (_virtualTime > _held[i].expectedEnd + OVERTIME_BLINK_AFTER_S) {
+      if (_state->holdCueEnabled && _virtualTime > _held[i].expectedEnd + OVERTIME_BLINK_AFTER_S) {
         _held[i].overtimeLogged = true;
         setFeedback("PUSZCZ NUTE!", 700);
       }
@@ -396,6 +448,10 @@ void LearningEngine::handleGameNoteOff(uint8_t note) {
   float expectedEnd = _held[slot].expectedEnd;
   clearHeldNote(note);
 
+  if (_state && !_state->holdCueEnabled) {
+    return;
+  }
+
   float delta = _virtualTime - expectedEnd;
   if (delta < -RELEASE_TOLERANCE_S) {
     _state->score += PTS_HOLD_PARTIAL;
@@ -457,9 +513,15 @@ void LearningEngine::buildFrameData(uint32_t nowMs) {
   memset(f.earlyKeys,    0, sizeof(f.earlyKeys));
   memset(f.upcomingKeys, 0, sizeof(f.upcomingKeys));
   memset(f.upcomingCls,  0, sizeof(f.upcomingCls));
-  f.hintNote  = -1;
-  f.hintCls   = 0;
-  f.heldCount = 0;
+  for (int n = 0; n < 128; n++) {
+    f.upcomingVel[n] = 90;
+    f.upcomingFin[n] = 1;
+  }
+  f.hintNote   = -1;
+  f.hintCls    = 0;
+  f.hintVel    = 90;
+  f.hintFinger = 1;
+  f.heldCount  = 0;
 
   for (int n = 0; n < 128; n++) {
     if (_pressedKeys[n]) f.activeKeys[n] = true;
@@ -484,14 +546,19 @@ void LearningEngine::buildFrameData(uint32_t nowMs) {
 
   int anchorIdx = findFirstUnhitNoteIndex();
   if (anchorIdx >= 0 && !_state->songFinished) {
-    f.hintNote = _notes[anchorIdx].note;
-    f.hintCls  = _notes[anchorIdx].durClass;
+    f.hintNote   = _notes[anchorIdx].note;
+    f.hintCls    = _notes[anchorIdx].durClass;
+    f.hintVel    = _notes[anchorIdx].velocity;
+    f.hintFinger = computeFingerForNote(_notes, _noteCount, anchorIdx, (uint16_t)anchorIdx);
 
     for (uint16_t i = (uint16_t)anchorIdx; i < _noteCount; i++) {
       if (!isInCurrentGroup(i, anchorIdx)) break;
       if (!_notes[i].hit && i != (uint16_t)anchorIdx) {
-        f.upcomingKeys[_notes[i].note] = true;
-        f.upcomingCls[_notes[i].note]  = _notes[i].durClass;
+        uint8_t k = _notes[i].note;
+        f.upcomingKeys[k] = true;
+        f.upcomingCls[k]  = _notes[i].durClass;
+        f.upcomingVel[k]  = _notes[i].velocity;
+        f.upcomingFin[k]  = computeFingerForNote(_notes, _noteCount, anchorIdx, i);
       }
     }
 
@@ -499,10 +566,17 @@ void LearningEngine::buildFrameData(uint32_t nowMs) {
       if (isInCurrentGroup(i, anchorIdx)) continue;
       float dtStart = _notes[i].startTime - _virtualTime;
       if (dtStart > 0.0f && dtStart <= 2.0f) {
-        f.upcomingKeys[_notes[i].note] = true;
-        f.upcomingCls[_notes[i].note]  = _notes[i].durClass;
+        uint8_t k = _notes[i].note;
+        f.upcomingKeys[k] = true;
+        f.upcomingCls[k]  = _notes[i].durClass;
+        f.upcomingVel[k]  = _notes[i].velocity;
+        f.upcomingFin[k]  = 1;
       }
     }
+  }
+
+  if (!_state->holdCueEnabled) {
+    return;
   }
 
   float beatSec = max(0.15f, _beatDuration);

@@ -8,7 +8,7 @@ static Adafruit_SH1106G display(OLED_WIDTH, OLED_HEIGHT, &Wire, -1);
 static constexpr unsigned long DEBOUNCE_MS      = 35;
 static constexpr unsigned long SPLASH_MS        = 1600;
 static constexpr unsigned long UI_REFRESH_MS    = 60;
-static constexpr uint8_t MENU_ITEMS_COUNT       = 7;
+static constexpr uint8_t MENU_ITEMS_COUNT       = 8;
 
 static const char* getModeLabel(uint8_t mode) {
   switch (mode) {
@@ -136,10 +136,10 @@ void UiManager::handleInput() {
       if (down) _menuIndex = (_menuIndex + 1) % MENU_ITEMS_COUNT;
       if (back) _screen = SCREEN_HOME;
       if (ok) {
-        if (_menuIndex == 5) {
+        if (_menuIndex == 6) {
           _engine->startCalibration();
           _screen = SCREEN_CALIB;
-        } else if (_menuIndex == 6) {
+        } else if (_menuIndex == 7) {
           _engine->resetSong();
           _screen = SCREEN_HOME;
         } else {
@@ -157,15 +157,18 @@ void UiManager::handleInput() {
             if (_state->gameMode != MODE_LIVE) _engine->resetSong();
             break;
           case 1:
-            _state->backlightEnabled = !_state->backlightEnabled;
+            _engine->setBpm((uint16_t)constrain((int)_engine->getBpm() + dir * 5, 50, 200));
             break;
           case 2:
-            _state->rgbEnabled = !_state->rgbEnabled;
+            _state->backlightEnabled = !_state->backlightEnabled;
             break;
           case 3:
-            _state->ledBrightness = constrain((int)_state->ledBrightness + dir * 15, 10, 255);
+            _state->rgbEnabled = !_state->rgbEnabled;
             break;
           case 4:
+            _state->ledBrightness = constrain((int)_state->ledBrightness + dir * 15, 10, 255);
+            break;
+          case 5:
             _state->liveEffect = (_state->liveEffect + 3 + dir) % 3;
             break;
         }
@@ -232,9 +235,8 @@ void UiManager::renderHome() {
 
   display.drawLine(0, 51, 127, 51, SH110X_WHITE);
   display.setCursor(2, 54);
-  display.print("KL:");
-  display.print(_state->numKeys);
-  display.print(" [OK]MENU");
+  display.print(_engine ? _engine->getBpm() : 120);
+  display.print("BPM [OK]MENU");
 }
 
 void UiManager::renderMenu() {
@@ -246,6 +248,7 @@ void UiManager::renderMenu() {
 
   const char* items[MENU_ITEMS_COUNT] = {
     "Tryb gry",
+    "Tempo BPM",
     "Backlight",
     "Klawisze RGB",
     "Jasnosc LED",
@@ -272,12 +275,13 @@ void UiManager::renderMenu() {
     display.setCursor(82, y + 1);
     switch (i) {
       case 0: display.print(getModeLabel(_state->gameMode)); break;
-      case 1: display.print(_state->backlightEnabled ? "ON" : "OFF"); break;
-      case 2: display.print(_state->rgbEnabled ? "ON" : "OFF"); break;
-      case 3: display.print((_state->ledBrightness * 100) / 255); display.print("%"); break;
-      case 4: display.print(getLiveEffectLabel(_state->liveEffect)); break;
-      case 5: display.print("START"); break;
-      case 6: display.print(">>"); break;
+      case 1: display.print(_engine ? _engine->getBpm() : 120); break;
+      case 2: display.print(_state->backlightEnabled ? "ON" : "OFF"); break;
+      case 3: display.print(_state->rgbEnabled ? "ON" : "OFF"); break;
+      case 4: display.print((_state->ledBrightness * 100) / 255); display.print("%"); break;
+      case 5: display.print(getLiveEffectLabel(_state->liveEffect)); break;
+      case 6: display.print("START"); break;
+      case 7: display.print(">>"); break;
     }
   }
 }

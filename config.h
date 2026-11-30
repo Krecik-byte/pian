@@ -49,6 +49,7 @@ struct SongNote {
   float   startTime;  // Czas rozpoczecia [s]
   float   duration;  // Czas trwania [s]
   uint8_t durClass;   // Klasa dlugosci 0..3 (wyliczana automatycznie)
+  uint8_t velocity;   // Sila uderzenia MIDI 1..127
   bool    hit;        // Czy zostala juz trafiona
 };
 
@@ -73,17 +74,21 @@ struct HeldNoteVisual {
 };
 
 struct RenderFrameData {
-  bool    activeKeys[128]  = {false};
-  bool    wrongKeys[128]   = {false};
-  bool    earlyKeys[128]   = {false};
-  bool    upcomingKeys[128]= {false};
-  uint8_t upcomingCls[128] = {0};
+  bool    activeKeys[128]   = {false};
+  bool    wrongKeys[128]    = {false};
+  bool    earlyKeys[128]    = {false};
+  bool    upcomingKeys[128] = {false};
+  uint8_t upcomingCls[128]  = {0};
+  uint8_t upcomingVel[128]  = {90};
+  uint8_t upcomingFin[128]  = {1};
 
-  int     hintNote         = -1;
-  uint8_t hintCls          = 0;
+  int     hintNote          = -1;
+  uint8_t hintCls           = 0;
+  uint8_t hintVel           = 90;
+  uint8_t hintFinger        = 1;
 
   HeldNoteVisual heldNotes[16];
-  uint8_t heldCount        = 0;
+  uint8_t heldCount         = 0;
 
   LiveFadeVisual   liveFade[128];
   LiveRippleVisual liveRipples[8];
@@ -114,6 +119,17 @@ struct SystemState {
   // Opcja RGB dla wcisnietych klawiszy (styl Razer + regulacja predkosci)
   bool     rgbEnabled       = false;
   uint8_t  rgbSpeed         = 8;     // Predkosc zmiany kolorow teczy (1..20)
+
+  // Customizacja podpowiedzi LED dla nauczyciela (domyslnie jak w bazowym trybie)
+  bool     fingerColorEnabled   = false;
+  bool     durationColorEnabled = false;
+  bool     accentCueEnabled     = false;
+  bool     holdCueEnabled       = true;
+
+  // Kolory dla palcow 1..5 (R, G, B)
+  uint8_t  fingerR[5] = {255, 50,  180, 255, 255};
+  uint8_t  fingerG[5] = {180, 180, 50,  140, 60};
+  uint8_t  fingerB[5] = {40,  255, 255, 40,  160};
 
   // Stan kalibracji (0 = brak, 1 = czekam na lewy klawisz, 2 = czekam na prawy)
   uint8_t calibStep     = 0;

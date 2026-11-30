@@ -24,6 +24,9 @@ public:
   void startCalibration();
   bool loadCustomSong(const SongNote* notes, uint16_t count, float beatDuration);
 
+  uint16_t getBpm() const;
+  void setBpm(uint16_t bpm);
+
 private:
   SystemState* _state = nullptr;
 
