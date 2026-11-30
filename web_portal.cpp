@@ -27,6 +27,7 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   label { display: block; font-size: 0.82rem; color: #cbd5e1; margin-top: 12px; margin-bottom: 4px; }
   input[type=range] { width: 100%; accent-color: var(--accent); }
   input[type=number] { width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: white; font-size: 0.9rem; }
+  input[type=color] { width: 56px; height: 36px; border: none; background: transparent; cursor: pointer; padding: 0; }
   input[type=file] { width: 100%; padding: 10px; background: #0f172a; border: 1px dashed #475569; border-radius: 8px; color: #cbd5e1; }
   #log { font-size: 0.8rem; color: #94a3b8; margin-top: 8px; }
 </style>
@@ -47,20 +48,54 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </div>
 
   <div class="card">
-    <div class="card-title">2. Ustawienia rozgrywki i taśmy LED</div>
+    <div class="card-title">2. Tryb pracy, jasność i RGB</div>
     <div class="row">
-      <button id="btnWait" onclick="sendCtrl('mode=0')">TRYB WAIT</button>
-      <button id="btnFlow" onclick="sendCtrl('mode=1')">TRYB FLOW</button>
-      <button id="btnLive" onclick="sendCtrl('mode=2')">TRYB LIVE</button>
+      <button id="btnWait" onclick="sendCtrl('mode=0')">WAIT</button>
+      <button id="btnFlow" onclick="sendCtrl('mode=1')">FLOW</button>
+      <button id="btnLive" onclick="sendCtrl('mode=2')">LIVE</button>
       <button class="primary" onclick="sendCtrl('cmd=reset')">RESTART</button>
     </div>
 
-    <label>Jasność LED: <b id="briLbl">50</b></label>
+    <div class="row" style="margin-top: 10px;">
+      <button id="btnRgb" onclick="toggleRgb()">TRYB RGB: WYŁ</button>
+    </div>
+
+    <label>Jasność główna LED: <b id="briLbl">50</b></label>
     <input type="range" id="briSlider" min="5" max="200" value="50"
            oninput="document.getElementById('briLbl').innerText=this.value"
            onchange="sendCtrl('bri='+this.value)">
+  </div>
 
-    <div class="row" style="margin-top: 10px;">
+  <div class="card">
+    <div class="card-title">3. Backlight (stałe podświetlenie klawiszy)</div>
+    <div class="row">
+      <button id="btnBl" onclick="toggleBacklight()">BACKLIGHT: WŁ</button>
+      <label style="margin:0;">Kolor (biały):</label>
+      <input type="color" id="blColor" value="#ffffff" onchange="applyBacklightColor()">
+    </div>
+    <label>Jasność backlightu: <b id="blBriLbl">25</b></label>
+    <input type="range" id="blBriSlider" min="0" max="120" value="25"
+           oninput="document.getElementById('blBriLbl').innerText=this.value"
+           onchange="sendCtrl('blbri='+this.value)">
+  </div>
+
+  <div class="card">
+    <div class="card-title">4. Efekty trybu LIVE</div>
+    <div class="row">
+      <button id="btnEffSolid" onclick="sendCtrl('liveeff=0')">SOLID</button>
+      <button id="btnEffFade" onclick="sendCtrl('liveeff=1')">FADE</button>
+      <button id="btnEffRipple" onclick="sendCtrl('liveeff=2')">RIPPLE</button>
+      <input type="color" id="liveColor" value="#00b4ff" onchange="applyLiveColor()">
+    </div>
+    <label>Czas fadeowania (FADE): <b id="fadeLbl">600</b> ms</label>
+    <input type="range" id="fadeSlider" min="150" max="2000" step="50" value="600"
+           oninput="document.getElementById('fadeLbl').innerText=this.value"
+           onchange="sendCtrl('fadem='+this.value)">
+  </div>
+
+  <div class="card">
+    <div class="card-title">5. Zakres klawiatury</div>
+    <div class="row">
       <div style="flex:1;">
         <label style="margin-top:0;">Pierwsza nuta MIDI (C2=36)</label>
         <input type="number" id="midiStart" min="0" max="108" value="36">
@@ -77,8 +112,33 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </div>
 
 <script>
+let curRgb = false, curBl = true;
+
 function sendCtrl(query) {
   fetch('/api/ctrl?' + query).then(pollState);
+}
+
+function toggleRgb() {
+  sendCtrl('rgb=' + (curRgb ? 0 : 1));
+}
+
+function toggleBacklight() {
+  sendCtrl('bl=' + (curBl ? 0 : 1));
+}
+
+function hexToRgb(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 };
+}
+
+function applyBacklightColor() {
+  const c = hexToRgb(document.getElementById('blColor').value);
+  sendCtrl(`blr=${c.r}&blg=${c.g}&blb=${c.b}`);
+}
+
+function applyLiveColor() {
+  const c = hexToRgb(document.getElementById('liveColor').value);
+  sendCtrl(`liver=${c.r}&liveg=${c.g}&liveb=${c.b}`);
 }
 
 function applyKeys() {
@@ -90,12 +150,21 @@ function applyKeys() {
 function pollState() {
   fetch('/api/state').then(r => r.json()).then(d => {
     const modes = ['WAIT', 'FLOW', 'LIVE'];
+    curRgb = !!d.rgb;
+    curBl  = !!d.bl;
     document.getElementById('scoreVal').innerText = d.mode === 2 ? '—' : d.score;
     document.getElementById('modeVal').innerText = modes[d.mode] || 'WAIT';
     document.getElementById('fbVal').innerText = d.fb;
     document.getElementById('btnWait').className = d.mode === 0 ? 'active' : '';
     document.getElementById('btnFlow').className = d.mode === 1 ? 'active' : '';
     document.getElementById('btnLive').className = d.mode === 2 ? 'active' : '';
+    document.getElementById('btnRgb').className = curRgb ? 'active' : '';
+    document.getElementById('btnRgb').innerText = 'TRYB RGB: ' + (curRgb ? 'WŁ' : 'WYŁ');
+    document.getElementById('btnBl').className = curBl ? 'active' : '';
+    document.getElementById('btnBl').innerText = 'BACKLIGHT: ' + (curBl ? 'WŁ' : 'WYŁ');
+    document.getElementById('btnEffSolid').className = d.liveeff === 0 ? 'active' : '';
+    document.getElementById('btnEffFade').className = d.liveeff === 1 ? 'active' : '';
+    document.getElementById('btnEffRipple').className = d.liveeff === 2 ? 'active' : '';
   }).catch(()=>{});
 }
 setInterval(pollState, 800);
@@ -210,9 +279,15 @@ void WebPortal::handleRoot() {
 
 void WebPortal::handleState() {
   if (!_state) return;
-  char buf[128];
-  snprintf(buf, sizeof(buf), "{\"score\":%ld,\"mode\":%u,\"fb\":\"%s\"}",
-           (long)_state->score, _state->gameMode, _state->feedbackText);
+  char buf[192];
+  snprintf(buf, sizeof(buf),
+           "{\"score\":%ld,\"mode\":%u,\"fb\":\"%s\",\"rgb\":%u,\"bl\":%u,\"liveeff\":%u}",
+           (long)_state->score,
+           _state->gameMode,
+           _state->feedbackText,
+           _state->rgbEnabled ? 1 : 0,
+           _state->backlightEnabled ? 1 : 0,
+           _state->liveEffect);
   _server.send(200, "application/json", buf);
 }
 
@@ -228,6 +303,39 @@ void WebPortal::handleControl() {
   }
   if (_server.hasArg("bri")) {
     _state->ledBrightness = (uint8_t)constrain(_server.arg("bri").toInt(), 5, 255);
+  }
+  if (_server.hasArg("rgb")) {
+    _state->rgbEnabled = (_server.arg("rgb").toInt() != 0);
+  }
+  if (_server.hasArg("bl")) {
+    _state->backlightEnabled = (_server.arg("bl").toInt() != 0);
+  }
+  if (_server.hasArg("blbri")) {
+    _state->backlightBri = (uint8_t)constrain(_server.arg("blbri").toInt(), 0, 255);
+  }
+  if (_server.hasArg("blr")) {
+    _state->backlightR = (uint8_t)constrain(_server.arg("blr").toInt(), 0, 255);
+  }
+  if (_server.hasArg("blg")) {
+    _state->backlightG = (uint8_t)constrain(_server.arg("blg").toInt(), 0, 255);
+  }
+  if (_server.hasArg("blb")) {
+    _state->backlightB = (uint8_t)constrain(_server.arg("blb").toInt(), 0, 255);
+  }
+  if (_server.hasArg("liveeff")) {
+    _state->liveEffect = (uint8_t)constrain(_server.arg("liveeff").toInt(), 0, 2);
+  }
+  if (_server.hasArg("liver")) {
+    _state->liveR = (uint8_t)constrain(_server.arg("liver").toInt(), 0, 255);
+  }
+  if (_server.hasArg("liveg")) {
+    _state->liveG = (uint8_t)constrain(_server.arg("liveg").toInt(), 0, 255);
+  }
+  if (_server.hasArg("liveb")) {
+    _state->liveB = (uint8_t)constrain(_server.arg("liveb").toInt(), 0, 255);
+  }
+  if (_server.hasArg("fadem")) {
+    _state->liveFadeMs = (uint16_t)constrain(_server.arg("fadem").toInt(), 150, 2000);
   }
   if (_server.hasArg("start")) {
     _state->midiStart = (uint8_t)constrain(_server.arg("start").toInt(), 0, 127);

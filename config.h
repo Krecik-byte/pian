@@ -24,8 +24,15 @@ constexpr uint8_t OLED_ADDRESS = 0x3C;
 // --- TRYBY NAUKI (zgodnie z game_engine.py) ---
 enum GameMode : uint8_t {
   MODE_WAIT = 0, // Zatrzymuje czas utworu, az gracz nacisnie wlasciwa nute
-  MODE_FLOW = 1,  // Czas plynie ciagle, oceniana jest dokladnosc trafienia
+  MODE_FLOW = 1, // Czas plynie ciagle, oceniana jest dokladnosc trafienia
   MODE_LIVE = 2  // Swobodna gra bez pliku MIDI: podswietla tylko wcisniete klawisze
+};
+
+// --- EFEKTY W TRYBIE LIVE ---
+enum LiveEffectMode : uint8_t {
+  LIVE_SOLID  = 0, // Swieci podczas trzymania, gasnie od razu po puszczeniu
+  LIVE_FADE   = 1, // Wybrany kolor + wygaszanie przez zadany czas po puszczeniu
+  LIVE_RIPPLE = 2  // Fala diod rozchodzaca sie wokol wcisnietego klawisza
 };
 
 // --- STANY TRZYMANEJ NUTY (zgodnie z learning_tool.py) ---
@@ -43,6 +50,19 @@ struct SongNote {
   float   duration;   // Czas trwania [s]
   uint8_t durClass;   // Klasa dlugosci 0..3 (wyliczana automatycznie)
   bool    hit;        // Czy zostala juz trafiona
+};
+
+// --- DANE EFEKTOW LIVE ---
+struct LiveFadeVisual {
+  bool     active    = false;
+  uint32_t releaseMs = 0;
+};
+
+struct LiveRippleVisual {
+  bool     active     = false;
+  uint8_t  note       = 0;
+  uint32_t startMs    = 0;
+  uint32_t durationMs = 450; // Staly czas trwania fali [ms]
 };
 
 // --- DANE WIZUALNE DO RENDEROWANIA NA TASMIE LED ---
@@ -64,6 +84,9 @@ struct RenderFrameData {
 
   HeldNoteVisual heldNotes[16];
   uint8_t heldCount        = 0;
+
+  LiveFadeVisual   liveFade[128];
+  LiveRippleVisual liveRipples[8];
 };
 
 // --- WSPOLDZIELONY STAN SYSTEMU ---
@@ -73,6 +96,23 @@ struct SystemState {
   uint8_t ledBrightness = 50;   // Bezpieczna domyslna jasnosc przy zasilaniu z USB
   uint8_t midiStart     = 36;   // Domyslnie C2 (zmieniane przez kalibracje)
   uint8_t numKeys       = 61;   // Domyslnie 5 oktaw (zmieniane przez kalibracje)
+
+  // Backlight (domyslnie bialy + lagodna jasnosc)
+  bool     backlightEnabled = true;
+  uint8_t  backlightR       = 255;
+  uint8_t  backlightG       = 255;
+  uint8_t  backlightB       = 255;
+  uint8_t  backlightBri     = 25;
+
+  // Ustawienia trybu LIVE
+  uint8_t  liveEffect       = LIVE_SOLID;
+  uint8_t  liveR            = 0;
+  uint8_t  liveG            = 180;
+  uint8_t  liveB            = 255;
+  uint16_t liveFadeMs       = 600; // Czas fadeowania [ms] dla LIVE_FADE
+
+  // Globalne RGB dla wszystkich trybow
+  bool     rgbEnabled       = false;
 
   // Stan kalibracji (0 = brak, 1 = czekam na lewy klawisz, 2 = czekam na prawy)
   uint8_t calibStep     = 0;

@@ -10,6 +10,7 @@ static constexpr float OVERTIME_BLINK_AFTER_S = 2.00f;
 static constexpr float EARLY_MIN_S            = 0.15f;
 static constexpr float EARLY_FRACTION         = 0.20f;
 static constexpr int32_t HOLD_POINTS          = 50;
+static constexpr uint32_t RIPPLE_DURATION_MS  = 450;
 
 void LearningEngine::begin(SystemState* state) {
   _state = state;
@@ -25,8 +26,6 @@ uint8_t LearningEngine::computeDurationClass(float duration) {
 }
 
 void LearningEngine::loadBuiltinDemoSong() {
-  // Wbudowana melodia testowa (Oda do radosci - w tonacji C-dur od C4 = 60),
-  // dziala od razu po wlaczeniu bez podpinania komputera
   const uint8_t melody[] = {
     64, 64, 65, 67,  67, 65, 64, 62,  60, 60, 62, 64,  64, 62, 62
   };
@@ -80,6 +79,10 @@ void LearningEngine::resetSong() {
     _wrongExpireMs[i] = 0;
     _earlyExpireMs[i] = 0;
     _state->frame.activeKeys[i] = false;
+    _state->frame.liveFade[i].active = false;
+  }
+  for (uint8_t r = 0; r < 8; r++) {
+    _state->frame.liveRipples[r].active = false;
   }
   setFeedback(_state->gameMode == MODE_LIVE ? "TRYB LIVE" : "START!", 800);
 }
@@ -120,8 +123,27 @@ void LearningEngine::onNoteOn(uint8_t note, uint8_t velocity) {
 
   _state->frame.activeKeys[note] = true;
 
-  // TRYB LIVE: swobodna gra bez pliku MIDI — podswietlamy tylko wcisniety klawisz
+  // TRYB LIVE: swobodna gra bez pliku MIDI + efekty SOLID / FADE / RIPPLE
   if (_state->gameMode == MODE_LIVE) {
+    _state->frame.liveFade[note].active = false;
+    if (_state->liveEffect == LIVE_RIPPLE) {
+      uint8_t slot = 0;
+      uint32_t oldest = _state->frame.liveRipples[0].startMs;
+      for (uint8_t i = 0; i < 8; i++) {
+        if (!_state->frame.liveRipples[i].active) {
+          slot = i;
+          break;
+        }
+        if (_state->frame.liveRipples[i].startMs < oldest) {
+          oldest = _state->frame.liveRipples[i].startMs;
+          slot = i;
+        }
+      }
+      _state->frame.liveRipples[slot].active     = true;
+      _state->frame.liveRipples[slot].note       = note;
+      _state->frame.liveRipples[slot].startMs    = millis();
+      _state->frame.liveRipples[slot].durationMs = RIPPLE_DURATION_MS;
+    }
     setFeedback("TRYB LIVE", 400);
     return;
   }
@@ -178,7 +200,13 @@ void LearningEngine::onNoteOff(uint8_t note) {
   if (note >= 128) return;
   _state->frame.activeKeys[note] = false;
 
-  if (_state->gameMode == MODE_LIVE) return;
+  if (_state->gameMode == MODE_LIVE) {
+    if (_state->liveEffect == LIVE_FADE) {
+      _state->frame.liveFade[note].active    = true;
+      _state->frame.liveFade[note].releaseMs = millis();
+    }
+    return;
+  }
 
   int16_t idx = _heldNoteIdx[note];
   if (idx >= 0) {
@@ -210,7 +238,7 @@ void LearningEngine::update(float dt) {
     return;
   }
 
-  // TRYB LIVE: brak partytury, brak oczekiwania i brak podpowiedzi — swieca tylko activeKeys
+  // TRYB LIVE: brak partytury, brak oczekiwania i brak podpowiedzi
   if (_state->gameMode == MODE_LIVE) {
     _state->isWaiting = false;
     _state->songFinished = false;
@@ -219,6 +247,15 @@ void LearningEngine::update(float dt) {
     memset(_state->frame.upcomingKeys, 0, sizeof(_state->frame.upcomingKeys));
     _state->frame.heldCount = 0;
     _state->frame.hintNote = -1;
+
+    uint32_t nowMs = millis();
+    for (uint8_t r = 0; r < 8; r++) {
+      if (_state->frame.liveRipples[r].active) {
+        if (nowMs - _state->frame.liveRipples[r].startMs >= _state->frame.liveRipples[r].durationMs) {
+          _state->frame.liveRipples[r].active = false;
+        }
+      }
+    }
     return;
   }
 
@@ -234,7 +271,6 @@ void LearningEngine::update(float dt) {
     _state->songFinished = true;
   }
 
-  // Logika WAIT MODE (zatrzymanie czasu na nucie docelowej)
   bool waiting = false;
   if (_state->gameMode == MODE_WAIT && nextIdx >= 0) {
     if (_virtualTime >= _notes[nextIdx].startTime) {
@@ -260,13 +296,11 @@ void LearningEngine::buildFrameData(int nextIdx) {
   memset(f.upcomingKeys, 0, sizeof(f.upcomingKeys));
   f.heldCount = 0;
 
-  // 1. Bledy i za wczesne puszczenia
   for (int i = 0; i < 128; i++) {
     if (_wrongExpireMs[i] > now) f.wrongKeys[i] = true;
     if (_earlyExpireMs[i] > now) f.earlyKeys[i] = true;
   }
 
-  // 2. Aktualna nuta do wcisniecia (Hint)
   if (nextIdx >= 0) {
     f.hintNote = _notes[nextIdx].note;
     f.hintCls  = _notes[nextIdx].durClass;
@@ -274,7 +308,6 @@ void LearningEngine::buildFrameData(int nextIdx) {
     f.hintNote = -1;
   }
 
-  // 3. Nadchodzace nuty (Preview)
   for (uint16_t i = 0; i < _noteCount; i++) {
     if (!_notes[i].hit && (int)i != nextIdx) {
       float timeUntil = _notes[i].startTime - _virtualTime;
@@ -288,7 +321,6 @@ void LearningEngine::buildFrameData(int nextIdx) {
     }
   }
 
-  // 4. Trzymane nuty (HOLD / RELEASE_NOW / OVER_QUIET / OVER_BLINK)
   for (int key = 0; key < 128; key++) {
     int16_t sIdx = _heldNoteIdx[key];
     if (sIdx >= 0 && f.heldCount < 16) {

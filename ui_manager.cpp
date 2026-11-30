@@ -8,7 +8,7 @@ static Adafruit_SH1106G display(OLED_WIDTH, OLED_HEIGHT, &Wire, -1);
 static constexpr unsigned long DEBOUNCE_MS      = 35;
 static constexpr unsigned long SPLASH_MS        = 1600;
 static constexpr unsigned long UI_REFRESH_MS    = 60;
-static constexpr uint8_t MENU_ITEMS_COUNT       = 4;
+static constexpr uint8_t MENU_ITEMS_COUNT       = 7;
 
 static const char* getModeLabel(uint8_t mode) {
   switch (mode) {
@@ -16,6 +16,15 @@ static const char* getModeLabel(uint8_t mode) {
     case MODE_FLOW: return "FLOW";
     case MODE_LIVE: return "LIVE";
     default:        return "WAIT";
+  }
+}
+
+static const char* getLiveEffectLabel(uint8_t eff) {
+  switch (eff) {
+    case LIVE_SOLID:  return "SOLID";
+    case LIVE_FADE:   return "FADE";
+    case LIVE_RIPPLE: return "RIPPLE";
+    default:          return "SOLID";
   }
 }
 
@@ -70,7 +79,6 @@ void UiManager::update() {
       _screen = SCREEN_HOME;
     }
   } else {
-    // Jesli zakonczono kalibracje z poziomu MIDI, wroc na ekran glowny
     if (_screen == SCREEN_CALIB && _state->calibStep == 0) {
       _screen = SCREEN_HOME;
     }
@@ -104,13 +112,11 @@ void UiManager::handleInput() {
       _menuIndex = 0;
       _editMode = false;
     } else if (up) {
-      // Szybki skrot na ekranie glownym: GORA przelacza WAIT -> FLOW -> LIVE
       _state->gameMode = (_state->gameMode + 1) % 3;
       if (_state->gameMode != MODE_LIVE) {
         _engine->resetSong();
       }
     } else if (down) {
-      // Szybki skrot: DOL restartuje utwor
       _engine->resetSong();
     }
     return;
@@ -130,12 +136,10 @@ void UiManager::handleInput() {
       if (down) _menuIndex = (_menuIndex + 1) % MENU_ITEMS_COUNT;
       if (back) _screen = SCREEN_HOME;
       if (ok) {
-        if (_menuIndex == 2) {
-          // Uruchom kalibracje klawiatury
+        if (_menuIndex == 5) {
           _engine->startCalibration();
           _screen = SCREEN_CALIB;
-        } else if (_menuIndex == 3) {
-          // Restart utworu
+        } else if (_menuIndex == 6) {
           _engine->resetSong();
           _screen = SCREEN_HOME;
         } else {
@@ -147,13 +151,23 @@ void UiManager::handleInput() {
         _editMode = false;
       } else if (up || down) {
         int dir = up ? 1 : -1;
-        if (_menuIndex == 0) {
-          _state->gameMode = (_state->gameMode + 3 + dir) % 3;
-          if (_state->gameMode != MODE_LIVE) {
-            _engine->resetSong();
-          }
-        } else if (_menuIndex == 1) {
-          _state->ledBrightness = constrain((int)_state->ledBrightness + dir * 15, 10, 255);
+        switch (_menuIndex) {
+          case 0:
+            _state->gameMode = (_state->gameMode + 3 + dir) % 3;
+            if (_state->gameMode != MODE_LIVE) _engine->resetSong();
+            break;
+          case 1:
+            _state->ledBrightness = constrain((int)_state->ledBrightness + dir * 15, 10, 255);
+            break;
+          case 2:
+            _state->backlightEnabled = !_state->backlightEnabled;
+            break;
+          case 3:
+            _state->rgbEnabled = !_state->rgbEnabled;
+            break;
+          case 4:
+            _state->liveEffect = (_state->liveEffect + 3 + dir) % 3;
+            break;
         }
       }
     }
@@ -175,7 +189,6 @@ void UiManager::renderHome() {
   display.setTextColor(SH110X_WHITE);
   display.setTextSize(1);
 
-  // Gorny pasek: status USB + tryb nauki
   display.setCursor(2, 2);
   display.print(_state->midiConnected ? "USB:OK" : "USB:--");
 
@@ -190,16 +203,15 @@ void UiManager::renderHome() {
     display.print("TRYB LIVE");
     display.setTextSize(1);
     display.setCursor(2, 39);
-    display.print("SWOBODNA GRA NA ZYWO");
+    display.print("EFEKT: ");
+    display.print(getLiveEffectLabel(_state->liveEffect));
   } else {
-    // Punkty (SCORE)
     display.setCursor(2, 17);
     display.print("PKT:");
     display.setTextSize(2);
     display.setCursor(30, 15);
     display.print(_state->score);
 
-    // Komunikat oceny (PERFECT!, HIT!, HOLD OK!, ZA WCZESNIE! itd.)
     display.setTextSize(1);
     display.setCursor(2, 37);
     if (_state->songFinished) {
@@ -212,7 +224,6 @@ void UiManager::renderHome() {
     }
   }
 
-  // Dolny pasek: zakres kalibracji + wejscie do menu
   display.drawLine(0, 51, 127, 51, SH110X_WHITE);
   display.setCursor(2, 54);
   display.print("KL:");
@@ -230,12 +241,17 @@ void UiManager::renderMenu() {
   const char* items[MENU_ITEMS_COUNT] = {
     "Tryb gry",
     "Jasnosc LED",
+    "Backlight",
+    "Tryb RGB",
+    "Efekt LIVE",
     "Kalibracja",
     "Restart utworu"
   };
 
-  for (uint8_t i = 0; i < MENU_ITEMS_COUNT; i++) {
-    int y = 16 + i * 12;
+  uint8_t firstIdx = (_menuIndex >= 4) ? (_menuIndex - 3) : 0;
+  for (uint8_t row = 0; row < 4; row++) {
+    uint8_t i = firstIdx + row;
+    int y = 16 + row * 12;
     bool sel = (i == _menuIndex);
     if (sel) {
       display.fillRect(0, y - 1, 128, 11, SH110X_WHITE);
@@ -247,16 +263,15 @@ void UiManager::renderMenu() {
     display.setCursor(4, y + 1);
     display.print(items[i]);
 
-    display.setCursor(86, y + 1);
-    if (i == 0) {
-      display.print(getModeLabel(_state->gameMode));
-    } else if (i == 1) {
-      display.print((_state->ledBrightness * 100) / 255);
-      display.print("%");
-    } else if (i == 2) {
-      display.print("START");
-    } else {
-      display.print(">>");
+    display.setCursor(82, y + 1);
+    switch (i) {
+      case 0: display.print(getModeLabel(_state->gameMode)); break;
+      case 1: display.print((_state->ledBrightness * 100) / 255); display.print("%"); break;
+      case 2: display.print(_state->backlightEnabled ? "ON" : "OFF"); break;
+      case 3: display.print(_state->rgbEnabled ? "ON" : "OFF"); break;
+      case 4: display.print(getLiveEffectLabel(_state->liveEffect)); break;
+      case 5: display.print("START"); break;
+      case 6: display.print(">>"); break;
     }
   }
 }
