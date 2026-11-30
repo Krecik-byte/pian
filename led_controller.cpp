@@ -76,16 +76,17 @@ void LedController::update() {
   strip.setBrightness(_state->ledBrightness);
   strip.clear();
 
-  auto getRgbColor = [&](int ledIdx, uint32_t tMs) -> uint32_t {
-    uint16_t hue = (uint16_t)(((tMs / 15) + (uint16_t)(max(0, ledIdx) * 3)) & 0xFFFF);
-    return strip.gamma32(strip.ColorHSV(hue, 255, 255));
+  // Tecza na wcisnietym klawiszu: krzywa kwadratowa dla pelnego zakresu od wolnego do bardzo szybkiego
+  auto getKeyRainbowColor = [&](uint8_t note, uint8_t subPixelOffset, uint32_t tMs) -> uint32_t {
+    uint8_t spd = constrain(_state->rgbSpeed, (uint8_t)1, (uint8_t)20);
+    uint32_t rate = (uint32_t)spd * (uint32_t)spd;
+    uint16_t baseHue = (uint16_t)(((tMs * rate) / 12) + ((uint16_t)note * 2400) + ((uint16_t)subPixelOffset * 2500)) & 0xFFFF;
+    return strip.gamma32(strip.ColorHSV(baseHue, 255, 255));
   };
 
-  // 0. Backlight (stale podswietlenie klawiszy z wlasna jasnoscia i kolorem)
+  // 0. Backlight: zawsze niezalezny od RGB (staly kolor + wlasna jasnosc)
   if (_state->backlightEnabled) {
-    uint32_t blRaw = _state->rgbEnabled
-        ? getRgbColor(0, now)
-        : strip.Color(_state->backlightR, _state->backlightG, _state->backlightB);
+    uint32_t blRaw = strip.Color(_state->backlightR, _state->backlightG, _state->backlightB);
     uint32_t blCol = scaleColor(blRaw, _state->backlightBri);
     for (int i = 0; i < (int)NUM_LEDS; i++) {
       strip.setPixelColor(i, blCol);
@@ -97,6 +98,7 @@ void LedController::update() {
   // TRYB LIVE: SOLID, FADE (z zadawanym czasem wygaszania) oraz RIPPLE
   if (_state->gameMode == MODE_LIVE) {
     if (_state->liveEffect == LIVE_RIPPLE) {
+      uint32_t solidRipCol = strip.Color(_state->liveR, _state->liveG, _state->liveB);
       for (uint8_t s = 0; s < 8; s++) {
         const LiveRippleVisual& rip = f.liveRipples[s];
         if (!rip.active) continue;
@@ -116,10 +118,10 @@ void LedController::update() {
           float ring = 1.0f - fabsf(fabsf((float)d) - radius);
           if (ring > 0.0f) {
             uint8_t lvl = (uint8_t)constrain(ring * fadeOut * 255.0f, 0.0f, 255.0f);
-            uint32_t col = _state->rgbEnabled
-                ? getRgbColor(targetIdx, now)
-                : strip.Color(_state->liveR, _state->liveG, _state->liveB);
-            strip.setPixelColor(targetIdx, scaleColor(col, lvl));
+            uint32_t ripCol = _state->rgbEnabled
+                ? getKeyRainbowColor(rip.note, (uint8_t)min(255, abs(d) * 2), now)
+                : solidRipCol;
+            strip.setPixelColor(targetIdx, scaleColor(ripCol, lvl));
           }
         }
       }
@@ -129,19 +131,24 @@ void LedController::update() {
       int idx = noteToLedIndex(note);
       if (idx < 0) continue;
 
-      uint32_t liveCol = _state->rgbEnabled
-          ? getRgbColor(idx, now)
-          : strip.Color(_state->liveR, _state->liveG, _state->liveB);
-
       if (f.activeKeys[note]) {
-        setA(idx, liveCol);
-        setB(idx, liveCol);
+        uint32_t colA = _state->rgbEnabled
+            ? getKeyRainbowColor((uint8_t)note, 0, now)
+            : strip.Color(_state->liveR, _state->liveG, _state->liveB);
+        uint32_t colB = _state->rgbEnabled
+            ? getKeyRainbowColor((uint8_t)note, 1, now)
+            : strip.Color(_state->liveR, _state->liveG, _state->liveB);
+        setA(idx, colA);
+        setB(idx, colB);
       } else if (_state->liveEffect == LIVE_FADE && f.liveFade[note].active) {
         uint32_t elapsedFade = now - f.liveFade[note].releaseMs;
         uint32_t totalFade   = max((uint16_t)50, _state->liveFadeMs);
         if (elapsedFade < totalFade) {
           uint8_t remScale = (uint8_t)(((totalFade - elapsedFade) * 255UL) / totalFade);
-          uint32_t fadedCol = scaleColor(liveCol, remScale);
+          uint32_t baseCol = _state->rgbEnabled
+              ? getKeyRainbowColor((uint8_t)note, 0, f.liveFade[note].releaseMs)
+              : strip.Color(_state->liveR, _state->liveG, _state->liveB);
+          uint32_t fadedCol = scaleColor(baseCol, remScale);
           setA(idx, fadedCol);
           setB(idx, fadedCol);
         }
@@ -166,28 +173,30 @@ void LedController::update() {
     }
   }
 
-  // 2. Wcisniete klawisze przez gracza
+  // 2. Wcisniete klawisze przez gracza (RGB tylko na wcisnietym klawiszu)
   for (int note = 0; note < 128; note++) {
     if (f.activeKeys[note]) {
       int idx = noteToLedIndex(note);
       if (idx >= 0) {
-        uint32_t hCol = _state->rgbEnabled ? getRgbColor(idx, now) : DEFAULT_HOLD_COLOR;
-        setA(idx, hCol);
-        setB(idx, hCol);
+        uint32_t colA = _state->rgbEnabled ? getKeyRainbowColor((uint8_t)note, 0, now) : DEFAULT_HOLD_COLOR;
+        uint32_t colB = _state->rgbEnabled ? getKeyRainbowColor((uint8_t)note, 1, now) : DEFAULT_HOLD_COLOR;
+        setA(idx, colA);
+        setB(idx, colB);
       }
     }
   }
 
-  // 3. Trzymane nuty
+  // 3. Trzymane nuty (RGB tylko na trzymanym klawiszu)
   for (uint8_t i = 0; i < f.heldCount; i++) {
     const HeldNoteVisual& h = f.heldNotes[i];
     int idx = noteToLedIndex(h.note);
     if (idx < 0) continue;
 
-    uint32_t hCol = _state->rgbEnabled ? getRgbColor(idx, now) : DEFAULT_HOLD_COLOR;
     if (h.state == HOLD_STATE_HOLD) {
-      setA(idx, hCol);
-      setB(idx, scaleColor(hCol, beatBrightness(h.phasePct)));
+      uint32_t colA = _state->rgbEnabled ? getKeyRainbowColor(h.note, 0, now) : DEFAULT_HOLD_COLOR;
+      uint32_t colB = _state->rgbEnabled ? getKeyRainbowColor(h.note, 1, now) : DEFAULT_HOLD_COLOR;
+      setA(idx, colA);
+      setB(idx, scaleColor(colB, beatBrightness(h.phasePct)));
     } else if (h.state == HOLD_STATE_RELEASE_NOW) {
       if (blinkOn(RELEASE_BLINK_HALF_MS)) {
         setA(idx, STOP_COLOR);
@@ -207,8 +216,7 @@ void LedController::update() {
     if (idx >= 0) {
       float angle = (now % 600) * (2.0f * PI / 600.0f);
       uint8_t pulse = (uint8_t)(137.0f + 117.0f * sinf(angle));
-      uint32_t hintPrimary = _state->rgbEnabled ? getRgbColor(idx, now) : strip.Color(0, pulse, 0);
-      setA(idx, hintPrimary);
+      setA(idx, strip.Color(0, pulse, 0));
       setB(idx, getDurationColor(f.hintCls));
     }
   }

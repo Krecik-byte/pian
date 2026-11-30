@@ -48,16 +48,12 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </div>
 
   <div class="card">
-    <div class="card-title">2. Tryb pracy, jasność i RGB</div>
+    <div class="card-title">2. Tryb pracy i jasność główna</div>
     <div class="row">
       <button id="btnWait" onclick="sendCtrl('mode=0')">WAIT</button>
       <button id="btnFlow" onclick="sendCtrl('mode=1')">FLOW</button>
       <button id="btnLive" onclick="sendCtrl('mode=2')">LIVE</button>
       <button class="primary" onclick="sendCtrl('cmd=reset')">RESTART</button>
-    </div>
-
-    <div class="row" style="margin-top: 10px;">
-      <button id="btnRgb" onclick="toggleRgb()">TRYB RGB: WYŁ</button>
     </div>
 
     <label>Jasność główna LED: <b id="briLbl">50</b></label>
@@ -80,13 +76,22 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   </div>
 
   <div class="card">
-    <div class="card-title">4. Efekty trybu LIVE</div>
+    <div class="card-title">4. Efekty i podświetlenie klawiszy (LIVE)</div>
     <div class="row">
       <button id="btnEffSolid" onclick="sendCtrl('liveeff=0')">SOLID</button>
       <button id="btnEffFade" onclick="sendCtrl('liveeff=1')">FADE</button>
       <button id="btnEffRipple" onclick="sendCtrl('liveeff=2')">RIPPLE</button>
       <input type="color" id="liveColor" value="#00b4ff" onchange="applyLiveColor()">
     </div>
+
+    <div class="row" style="margin-top: 10px;">
+      <button id="btnRgb" onclick="toggleRgb()">RGB KLAWISZY: WYŁ</button>
+    </div>
+    <label>Prędkość tęczy RGB: <b id="rgbSpdLbl">8</b></label>
+    <input type="range" id="rgbSpdSlider" min="1" max="20" value="8"
+           oninput="document.getElementById('rgbSpdLbl').innerText=this.value"
+           onchange="sendCtrl('rgbspd='+this.value)">
+
     <label>Czas fadeowania (FADE): <b id="fadeLbl">600</b> ms</label>
     <input type="range" id="fadeSlider" min="150" max="2000" step="50" value="600"
            oninput="document.getElementById('fadeLbl').innerText=this.value"
@@ -159,7 +164,7 @@ function pollState() {
     document.getElementById('btnFlow').className = d.mode === 1 ? 'active' : '';
     document.getElementById('btnLive').className = d.mode === 2 ? 'active' : '';
     document.getElementById('btnRgb').className = curRgb ? 'active' : '';
-    document.getElementById('btnRgb').innerText = 'TRYB RGB: ' + (curRgb ? 'WŁ' : 'WYŁ');
+    document.getElementById('btnRgb').innerText = 'RGB KLAWISZY: ' + (curRgb ? 'WŁ' : 'WYŁ');
     document.getElementById('btnBl').className = curBl ? 'active' : '';
     document.getElementById('btnBl').innerText = 'BACKLIGHT: ' + (curBl ? 'WŁ' : 'WYŁ');
     document.getElementById('btnEffSolid').className = d.liveeff === 0 ? 'active' : '';
@@ -306,6 +311,9 @@ void WebPortal::handleControl() {
   }
   if (_server.hasArg("rgb")) {
     _state->rgbEnabled = (_server.arg("rgb").toInt() != 0);
+  }
+  if (_server.hasArg("rgbspd")) {
+    _state->rgbSpeed = (uint8_t)constrain(_server.arg("rgbspd").toInt(), 1, 20);
   }
   if (_server.hasArg("bl")) {
     _state->backlightEnabled = (_server.arg("bl").toInt() != 0);

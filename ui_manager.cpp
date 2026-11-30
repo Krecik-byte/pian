@@ -157,13 +157,13 @@ void UiManager::handleInput() {
             if (_state->gameMode != MODE_LIVE) _engine->resetSong();
             break;
           case 1:
-            _state->ledBrightness = constrain((int)_state->ledBrightness + dir * 15, 10, 255);
-            break;
-          case 2:
             _state->backlightEnabled = !_state->backlightEnabled;
             break;
-          case 3:
+          case 2:
             _state->rgbEnabled = !_state->rgbEnabled;
+            break;
+          case 3:
+            _state->ledBrightness = constrain((int)_state->ledBrightness + dir * 15, 10, 255);
             break;
           case 4:
             _state->liveEffect = (_state->liveEffect + 3 + dir) % 3;
@@ -240,9 +240,9 @@ void UiManager::renderMenu() {
 
   const char* items[MENU_ITEMS_COUNT] = {
     "Tryb gry",
-    "Jasnosc LED",
     "Backlight",
-    "Tryb RGB",
+    "Klawisze RGB",
+    "Jasnosc LED",
     "Efekt LIVE",
     "Kalibracja",
     "Restart utworu"
@@ -266,9 +266,9 @@ void UiManager::renderMenu() {
     display.setCursor(82, y + 1);
     switch (i) {
       case 0: display.print(getModeLabel(_state->gameMode)); break;
-      case 1: display.print((_state->ledBrightness * 100) / 255); display.print("%"); break;
-      case 2: display.print(_state->backlightEnabled ? "ON" : "OFF"); break;
-      case 3: display.print(_state->rgbEnabled ? "ON" : "OFF"); break;
+      case 1: display.print(_state->backlightEnabled ? "ON" : "OFF"); break;
+      case 2: display.print(_state->rgbEnabled ? "ON" : "OFF"); break;
+      case 3: display.print((_state->ledBrightness * 100) / 255); display.print("%"); break;
       case 4: display.print(getLiveEffectLabel(_state->liveEffect)); break;
       case 5: display.print("START"); break;
       case 6: display.print(">>"); break;

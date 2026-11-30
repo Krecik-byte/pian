@@ -97,7 +97,7 @@ struct SystemState {
   uint8_t midiStart     = 36;   // Domyslnie C2 (zmieniane przez kalibracje)
   uint8_t numKeys       = 61;   // Domyslnie 5 oktaw (zmieniane przez kalibracje)
 
-  // Backlight (domyslnie bialy + lagodna jasnosc)
+  // Backlight (niezalezny od RGB; domyslnie bialy + lagodna jasnosc)
   bool     backlightEnabled = true;
   uint8_t  backlightR       = 255;
   uint8_t  backlightG       = 255;
@@ -111,8 +111,9 @@ struct SystemState {
   uint8_t  liveB            = 255;
   uint16_t liveFadeMs       = 600; // Czas fadeowania [ms] dla LIVE_FADE
 
-  // Globalne RGB dla wszystkich trybow
+  // Opcja RGB dla wcisnietych klawiszy (styl Razer + regulacja predkosci)
   bool     rgbEnabled       = false;
+  uint8_t  rgbSpeed         = 8;     // Predkosc zmiany kolorow teczy (1..20)
 
   // Stan kalibracji (0 = brak, 1 = czekam na lewy klawisz, 2 = czekam na prawy)
   uint8_t calibStep     = 0;
