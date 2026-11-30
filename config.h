@@ -1,0 +1,91 @@
+#pragma once
+#include <Arduino.h>
+
+// --- PINY SPRZETOWE (ESP32-S3-N16R8) ---
+constexpr uint8_t PIN_I2C_SDA = 8;
+constexpr uint8_t PIN_I2C_SCK = 9;
+
+constexpr uint8_t PIN_BTN_UP   = 5;
+constexpr uint8_t PIN_BTN_DOWN = 6;
+constexpr uint8_t PIN_BTN_OK   = 7;
+constexpr uint8_t PIN_BTN_BACK = 15;
+
+constexpr uint8_t PIN_LED_DATA = 4;
+
+// --- PARAMETRY TASMY LED (zgodnie z esp_controller.py) ---
+constexpr uint16_t NUM_LEDS    = 144;
+constexpr uint16_t ACTIVE_LEDS = 122;
+
+// --- PARAMETRY EKRANU OLED SH1106 ---
+constexpr uint8_t OLED_WIDTH   = 128;
+constexpr uint8_t OLED_HEIGHT  = 64;
+constexpr uint8_t OLED_ADDRESS = 0x3C;
+
+// --- TRYBY NAUKI (zgodnie z game_engine.py) ---
+enum GameMode : uint8_t {
+  MODE_WAIT = 0, // Zatrzymuje czas utworu, az gracz nacisnie wlasciwa nute
+  MODE_FLOW = 1,  // Czas plynie ciagle, oceniana jest dokladnosc trafienia
+  MODE_LIVE = 2  // Swobodna gra bez pliku MIDI: podswietla tylko wcisniete klawisze
+};
+
+// --- STANY TRZYMANEJ NUTY (zgodnie z learning_tool.py) ---
+enum HoldState : uint8_t {
+  HOLD_STATE_HOLD        = 0, // Trzymaj: stale swiatlo + puls w rytm uderzen
+  HOLD_STATE_RELEASE_NOW = 1, // Nuta sie skonczyla: czerwony blysk "pusc!"
+  HOLD_STATE_OVER_QUIET  = 2, // Po blysku: ciemno, czekamy na puszczenie
+  HOLD_STATE_OVER_BLINK  = 3  // Trzymane za dlugo: czerwone miganie
+};
+
+// --- STRUKTURA POJEDYNCZEJ NUTY W PARTYTUZE ---
+struct SongNote {
+  uint8_t note;       // Numer nuty MIDI (0..127)
+  float   startTime;  // Czas rozpoczecia [s]
+  float   duration;   // Czas trwania [s]
+  uint8_t durClass;   // Klasa dlugosci 0..3 (wyliczana automatycznie)
+  bool    hit;        // Czy zostala juz trafiona
+};
+
+// --- DANE WIZUALNE DO RENDEROWANIA NA TASMIE LED ---
+struct HeldNoteVisual {
+  uint8_t note;
+  uint8_t state;      // HoldState (0..3)
+  uint8_t phasePct;   // Faza uderzenia 0..100%
+};
+
+struct RenderFrameData {
+  bool    activeKeys[128]  = {false};
+  bool    wrongKeys[128]   = {false};
+  bool    earlyKeys[128]   = {false};
+  bool    upcomingKeys[128]= {false};
+  uint8_t upcomingCls[128] = {0};
+
+  int     hintNote         = -1;
+  uint8_t hintCls          = 0;
+
+  HeldNoteVisual heldNotes[16];
+  uint8_t heldCount        = 0;
+};
+
+// --- WSPOLDZIELONY STAN SYSTEMU ---
+struct SystemState {
+  // Ustawienia i kalibracja
+  uint8_t gameMode      = MODE_WAIT;
+  uint8_t ledBrightness = 50;   // Bezpieczna domyslna jasnosc przy zasilaniu z USB
+  uint8_t midiStart     = 36;   // Domyslnie C2 (zmieniane przez kalibracje)
+  uint8_t numKeys       = 61;   // Domyslnie 5 oktaw (zmieniane przez kalibracje)
+
+  // Stan kalibracji (0 = brak, 1 = czekam na lewy klawisz, 2 = czekam na prawy)
+  uint8_t calibStep     = 0;
+  uint8_t calibTempMin  = 36;
+
+  // Stan rozgrywki i MIDI
+  bool    midiConnected = false;
+  int32_t score         = 0;
+  bool    isWaiting     = false;
+  bool    songFinished  = false;
+  char    feedbackText[18] = "GOTOWY";
+  unsigned long feedbackExpireMs = 0;
+
+  // Zestaw danych dla LedController
+  RenderFrameData frame;
+};
