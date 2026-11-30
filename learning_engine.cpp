@@ -1,101 +1,249 @@
 #include "learning_engine.h"
+#include <math.h>
+#include <string.h>
 
-// Progi dlugosci nuty w sekundach (zgodnie z learning_tool.py)
-static constexpr float DUR_THRESH_0 = 0.35f;
-static constexpr float DUR_THRESH_1 = 0.80f;
-static constexpr float DUR_THRESH_2 = 1.60f;
+static constexpr float    EARLY_TOLERANCE_S      = 0.25f;
+static constexpr float    LATE_TOLERANCE_S       = 0.30f;
+static constexpr float    GOOD_WINDOW_S          = 0.12f;
+static constexpr float    WAIT_FAST_MAX_S        = 0.35f;
+static constexpr float    CHORD_TIME_TOL_S       = 0.03f;
+static constexpr uint8_t  HAND_SPLIT_MIDI        = 60; // C4: ponizej LEWA, od C4 w gore PRAWA
 
-static constexpr float RELEASE_FLASH_S        = 0.40f;
-static constexpr float OVERTIME_BLINK_AFTER_S = 2.00f;
-static constexpr float EARLY_MIN_S            = 0.15f;
-static constexpr float EARLY_FRACTION         = 0.20f;
-static constexpr int32_t HOLD_POINTS          = 50;
-static constexpr uint32_t RIPPLE_DURATION_MS  = 450;
+static constexpr float    RELEASE_TOLERANCE_S    = 0.22f;
+static constexpr float    RELEASE_BLINK_MAX_S    = 0.45f;
+static constexpr float    OVERTIME_BLINK_AFTER_S = 2.00f;
+
+static constexpr uint16_t WRONG_FLASH_MS         = 220;
+static constexpr uint16_t EARLY_FLASH_MS         = 280;
+
+static constexpr int32_t  PTS_HIT_FAST           = 100;
+static constexpr int32_t  PTS_HIT_LATE           = 50;
+static constexpr int32_t  PTS_GOOD               = 75;
+static constexpr int32_t  PTS_HOLD_FULL          = 50;
+static constexpr int32_t  PTS_HOLD_PARTIAL       = 25;
 
 void LearningEngine::begin(SystemState* state) {
   _state = state;
-  loadBuiltinDemoSong();
+  loadDefaultSong();
   resetSong();
 }
 
-uint8_t LearningEngine::computeDurationClass(float duration) {
-  if (duration < DUR_THRESH_0) return 0; // krotka
-  if (duration < DUR_THRESH_1) return 1; // srednia
-  if (duration < DUR_THRESH_2) return 2; // dluga
-  return 3;                              // bardzo dluga
-}
-
-void LearningEngine::loadBuiltinDemoSong() {
-  const uint8_t melody[] = {
-    64, 64, 65, 67,  67, 65, 64, 62,  60, 60, 62, 64,  64, 62, 62
+void LearningEngine::loadDefaultSong() {
+  static const SongNote demo[] = {
+    {60, 0.50f, 0.45f, 0, false},
+    {62, 1.05f, 0.45f, 0, false},
+    {64, 1.60f, 0.45f, 0, false},
+    {65, 2.15f, 0.45f, 0, false},
+    {67, 2.70f, 0.90f, 0, false},
+    {67, 3.70f, 0.90f, 0, false},
+    {69, 4.70f, 0.45f, 0, false},
+    {69, 5.20f, 0.45f, 0, false},
+    {69, 5.70f, 0.45f, 0, false},
+    {69, 6.20f, 0.45f, 0, false},
+    {67, 6.70f, 1.10f, 0, false},
+    {65, 7.90f, 0.45f, 0, false},
+    {65, 8.40f, 0.45f, 0, false},
+    {65, 8.90f, 0.45f, 0, false},
+    {65, 9.40f, 0.45f, 0, false},
+    {64, 9.90f, 0.90f, 0, false},
+    {64, 10.90f, 0.90f, 0, false},
+    {62, 11.90f, 0.45f, 0, false},
+    {62, 12.40f, 0.45f, 0, false},
+    {62, 12.90f, 0.45f, 0, false},
+    {62, 13.40f, 0.45f, 0, false},
+    {60, 13.90f, 1.20f, 0, false}
   };
-  const float durations[] = {
-    0.45f, 0.45f, 0.45f, 0.45f,
-    0.45f, 0.45f, 0.45f, 0.45f,
-    0.45f, 0.45f, 0.45f, 0.45f,
-    0.70f, 0.25f, 1.10f
-  };
-
-  _noteCount = sizeof(melody) / sizeof(melody[0]);
-  float t = 1.0f;
-  for (uint16_t i = 0; i < _noteCount; i++) {
-    _notes[i].note      = melody[i];
-    _notes[i].startTime = t;
-    _notes[i].duration  = durations[i];
-    _notes[i].durClass  = computeDurationClass(durations[i]);
-    _notes[i].hit       = false;
-    t += durations[i] + 0.05f;
-  }
+  _noteCount = sizeof(demo) / sizeof(demo[0]);
+  memcpy(_notes, demo, sizeof(demo));
+  _beatDuration = 0.50f;
+  computeDurationClasses();
+  computeSongDuration();
 }
 
 bool LearningEngine::loadCustomSong(const SongNote* notes, uint16_t count, float beatDuration) {
-  if (!notes || count == 0) return false;
-  if (count > MAX_SONG_NOTES) count = MAX_SONG_NOTES;
-
-  _beatDuration = (beatDuration > 0.05f) ? beatDuration : 0.5f;
+  if (!notes || count == 0 || count > 128) return false;
+  memcpy(_notes, notes, count * sizeof(SongNote));
   _noteCount = count;
-
-  for (uint16_t i = 0; i < count; i++) {
-    _notes[i] = notes[i];
-    _notes[i].durClass = computeDurationClass(_notes[i].duration);
-    _notes[i].hit = false;
-  }
-
+  _beatDuration = (beatDuration > 0.05f && beatDuration < 5.0f) ? beatDuration : 0.50f;
+  computeDurationClasses();
+  computeSongDuration();
   resetSong();
   setFeedback("NOWY UTWOR!", 1200);
   return true;
 }
 
+void LearningEngine::computeDurationClasses() {
+  float b = max(0.05f, _beatDuration);
+  for (uint16_t i = 0; i < _noteCount; i++) {
+    float ratio = _notes[i].duration / b;
+    if (ratio < 0.65f)      _notes[i].durClass = 0;
+    else if (ratio < 1.25f) _notes[i].durClass = 1;
+    else if (ratio < 2.25f) _notes[i].durClass = 2;
+    else                    _notes[i].durClass = 3;
+  }
+}
+
+void LearningEngine::computeSongDuration() {
+  float maxEnd = 2.0f;
+  for (uint16_t i = 0; i < _noteCount; i++) {
+    float endT = _notes[i].startTime + _notes[i].duration;
+    if (endT > maxEnd) maxEnd = endT;
+  }
+  _songDuration = maxEnd + 1.0f;
+}
+
 void LearningEngine::resetSong() {
-  _virtualTime = 0.0f;
-  _state->score = 0;
-  _state->isWaiting = false;
-  _state->songFinished = false;
   for (uint16_t i = 0; i < _noteCount; i++) {
     _notes[i].hit = false;
   }
-  for (int i = 0; i < 128; i++) {
-    _heldNoteIdx[i] = -1;
-    _wrongExpireMs[i] = 0;
-    _earlyExpireMs[i] = 0;
-    _state->frame.activeKeys[i] = false;
-    _state->frame.liveFade[i].active = false;
+  for (uint8_t i = 0; i < 16; i++) {
+    _held[i].active = false;
   }
-  for (uint8_t r = 0; r < 8; r++) {
-    _state->frame.liveRipples[r].active = false;
+  _virtualTime  = 0.0f;
+  _waitElapsedS = 0.0f;
+  _lastTickMs   = millis();
+  _running      = (_state->gameMode != MODE_LIVE);
+
+  if (_state) {
+    _state->score        = 0;
+    _state->isWaiting    = false;
+    _state->songFinished = false;
+    _state->handHint[0]  = '\0';
+    setFeedback("GOTOWY", 800);
   }
-  setFeedback(_state->gameMode == MODE_LIVE ? "TRYB LIVE" : "START!", 800);
 }
 
 void LearningEngine::startCalibration() {
+  if (!_state) return;
   _state->calibStep = 1;
-  setFeedback("WCISNIJ LEWY", 5000);
+  _running = false;
+  _state->isWaiting = false;
+  _state->handHint[0] = '\0';
+  setFeedback("KALIBRACJA...", 2000);
 }
 
-void LearningEngine::setFeedback(const char* text, unsigned long durationMs) {
+void LearningEngine::setFeedback(const char* text, uint16_t durationMs) {
+  if (!_state) return;
   strncpy(_state->feedbackText, text, sizeof(_state->feedbackText) - 1);
   _state->feedbackText[sizeof(_state->feedbackText) - 1] = '\0';
   _state->feedbackExpireMs = millis() + durationMs;
+}
+
+int LearningEngine::findFirstUnhitNoteIndex() const {
+  for (uint16_t i = 0; i < _noteCount; i++) {
+    if (!_notes[i].hit) return (int)i;
+  }
+  return -1;
+}
+
+bool LearningEngine::isInCurrentGroup(uint16_t idx, int anchorIdx) const {
+  if (anchorIdx < 0 || idx >= _noteCount) return false;
+  return fabsf(_notes[idx].startTime - _notes[anchorIdx].startTime) <= CHORD_TIME_TOL_S;
+}
+
+void LearningEngine::updateHandHint(int anchorIdx) {
+  if (!_state || anchorIdx < 0) {
+    if (_state) _state->handHint[0] = '\0';
+    return;
+  }
+
+  bool hasLeft  = false;
+  bool hasRight = false;
+
+  for (uint16_t i = (uint16_t)anchorIdx; i < _noteCount; i++) {
+    if (!isInCurrentGroup(i, anchorIdx)) break;
+    if (_notes[i].hit) continue;
+    if (_notes[i].note < HAND_SPLIT_MIDI) hasLeft = true;
+    else                                  hasRight = true;
+  }
+
+  if (hasLeft && hasRight) {
+    strncpy(_state->handHint, "LEWA + PRAWA", sizeof(_state->handHint) - 1);
+  } else if (hasLeft) {
+    strncpy(_state->handHint, "LEWA", sizeof(_state->handHint) - 1);
+  } else if (hasRight) {
+    strncpy(_state->handHint, "PRAWA", sizeof(_state->handHint) - 1);
+  } else {
+    _state->handHint[0] = '\0';
+  }
+  _state->handHint[sizeof(_state->handHint) - 1] = '\0';
+}
+
+void LearningEngine::update() {
+  uint32_t now = millis();
+  float dt = (now - _lastTickMs) / 1000.0f;
+  _lastTickMs = now;
+  update(dt);
+}
+
+void LearningEngine::update(float dt) {
+  uint32_t now = millis();
+  _lastTickMs = now;
+  if (dt < 0.0f) dt = 0.0f;
+  if (dt > 0.1f) dt = 0.1f;
+
+  if (_state->calibStep > 0) {
+    _state->isWaiting = false;
+    _state->handHint[0] = '\0';
+    buildFrameData(now);
+    return;
+  }
+
+  if (_state->gameMode == MODE_LIVE) {
+    _state->isWaiting = false;
+    _state->handHint[0] = '\0';
+    buildFrameData(now);
+    return;
+  }
+
+  int anchorIdx = findFirstUnhitNoteIndex();
+  updateHandHint(anchorIdx);
+
+  if (_running && !_state->songFinished) {
+    bool holdClock = false;
+    if (_state->gameMode == MODE_WAIT && anchorIdx >= 0) {
+      if (_virtualTime >= _notes[anchorIdx].startTime) {
+        holdClock = true;
+      }
+    }
+
+    if (holdClock) {
+      _state->isWaiting = true;
+      _waitElapsedS += dt;
+    } else {
+      _state->isWaiting = false;
+      _waitElapsedS = 0.0f;
+      _virtualTime += dt;
+    }
+
+    if (_state->gameMode == MODE_FLOW) {
+      for (uint16_t i = 0; i < _noteCount; i++) {
+        if (!_notes[i].hit && (_virtualTime > _notes[i].startTime + LATE_TOLERANCE_S)) {
+          _notes[i].hit = true;
+          setFeedback("MISS!", 650);
+        }
+      }
+    }
+
+    if (_virtualTime >= _songDuration) {
+      _state->songFinished = true;
+      _state->isWaiting = false;
+      _state->handHint[0] = '\0';
+      _running = false;
+      setFeedback("KONIEC UTWORU", 2500);
+    }
+  }
+
+  for (uint8_t i = 0; i < 16; i++) {
+    if (_held[i].active && !_held[i].overtimeLogged) {
+      if (_virtualTime > _held[i].expectedEnd + OVERTIME_BLINK_AFTER_S) {
+        _held[i].overtimeLogged = true;
+        setFeedback("PUSZCZ NUTE!", 700);
+      }
+    }
+  }
+
+  buildFrameData(now);
 }
 
 void LearningEngine::onNoteOn(uint8_t note, uint8_t velocity) {
@@ -105,246 +253,280 @@ void LearningEngine::onNoteOn(uint8_t note, uint8_t velocity) {
     return;
   }
 
-  // Obsluga 2-krokowej kalibracji klawiatury
-  if (_state->calibStep == 1) {
-    _state->calibTempMin = note;
-    _state->calibStep = 2;
-    setFeedback("WCISNIJ PRAWY", 5000);
-    return;
-  } else if (_state->calibStep == 2) {
-    if (note > _state->calibTempMin) {
-      _state->midiStart = _state->calibTempMin;
-      _state->numKeys   = (note - _state->calibTempMin) + 1;
-      _state->calibStep = 0;
-      setFeedback("KALIBRACJA OK!", 1200);
-    }
+  _pressedKeys[note] = true;
+
+  if (_state->calibStep > 0) {
+    handleCalibrationNoteOn(note);
     return;
   }
 
-  _state->frame.activeKeys[note] = true;
-
-  // TRYB LIVE: swobodna gra bez pliku MIDI + efekty SOLID / FADE / RIPPLE
   if (_state->gameMode == MODE_LIVE) {
-    _state->frame.liveFade[note].active = false;
-    if (_state->liveEffect == LIVE_RIPPLE) {
-      uint8_t slot = 0;
-      uint32_t oldest = _state->frame.liveRipples[0].startMs;
-      for (uint8_t i = 0; i < 8; i++) {
-        if (!_state->frame.liveRipples[i].active) {
-          slot = i;
-          break;
-        }
-        if (_state->frame.liveRipples[i].startMs < oldest) {
-          oldest = _state->frame.liveRipples[i].startMs;
-          slot = i;
-        }
-      }
-      _state->frame.liveRipples[slot].active     = true;
-      _state->frame.liveRipples[slot].note       = note;
-      _state->frame.liveRipples[slot].startMs    = millis();
-      _state->frame.liveRipples[slot].durationMs = RIPPLE_DURATION_MS;
-    }
-    setFeedback("TRYB LIVE", 400);
-    return;
-  }
-
-  // Znajdz pierwsza nietrafiona nute
-  int nextIdx = -1;
-  for (uint16_t i = 0; i < _noteCount; i++) {
-    if (!_notes[i].hit) {
-      nextIdx = i;
-      break;
-    }
-  }
-
-  if (_state->gameMode == MODE_FLOW) {
-    bool matched = false;
-    for (uint16_t i = 0; i < _noteCount; i++) {
-      if (!_notes[i].hit && _notes[i].note == note) {
-        float diff = fabsf(_virtualTime - _notes[i].startTime);
-        if (diff < 0.15f) {
-          _notes[i].hit = true;
-          _heldNoteIdx[note] = i;
-          _state->score += 100;
-          setFeedback("PERFECT!");
-          matched = true;
-          break;
-        } else if (diff < 0.30f) {
-          _notes[i].hit = true;
-          _heldNoteIdx[note] = i;
-          _state->score += 50;
-          setFeedback("GOOD!");
-          matched = true;
-          break;
-        }
-      }
-    }
-    if (!matched) {
-      _wrongExpireMs[note] = millis() + 400;
-      setFeedback("MISS!");
-    }
-  } else { // MODE_WAIT
-    if (nextIdx >= 0 && _notes[nextIdx].note == note) {
-      _notes[nextIdx].hit = true;
-      _heldNoteIdx[note] = nextIdx;
-      _state->score += 100;
-      setFeedback("HIT!");
-    } else {
-      _wrongExpireMs[note] = millis() + 400;
-      setFeedback("WRONG KEY!");
-    }
+    handleLiveNoteOn(note);
+  } else {
+    handleGameNoteOn(note);
   }
 }
 
 void LearningEngine::onNoteOff(uint8_t note) {
   if (note >= 128) return;
-  _state->frame.activeKeys[note] = false;
+  _pressedKeys[note] = false;
 
   if (_state->gameMode == MODE_LIVE) {
-    if (_state->liveEffect == LIVE_FADE) {
-      _state->frame.liveFade[note].active    = true;
-      _state->frame.liveFade[note].releaseMs = millis();
-    }
-    return;
-  }
-
-  int16_t idx = _heldNoteIdx[note];
-  if (idx >= 0) {
-    _heldNoteIdx[note] = -1;
-    handleRelease(note, idx);
-  }
-}
-
-void LearningEngine::handleRelease(uint8_t note, int16_t songIdx) {
-  const SongNote& n = _notes[songIdx];
-  float endTime = n.startTime + n.duration;
-  float tolerance = max(EARLY_MIN_S, EARLY_FRACTION * n.duration);
-
-  if ((endTime - _virtualTime) > tolerance) {
-    _earlyExpireMs[note] = millis() + 500;
-    setFeedback("ZA WCZESNIE!");
-  } else if ((_virtualTime - endTime) > OVERTIME_BLINK_AFTER_S) {
-    setFeedback("ZA DLUGO!");
+    handleLiveNoteOff(note);
   } else {
-    _state->score += HOLD_POINTS;
-    setFeedback("HOLD OK!");
+    handleGameNoteOff(note);
   }
 }
 
-void LearningEngine::update(float dt) {
-  if (_state->calibStep > 0) {
-    memset(&_state->frame, 0, sizeof(RenderFrameData));
-    _state->frame.hintNote = -1;
-    return;
+void LearningEngine::handleCalibrationNoteOn(uint8_t note) {
+  if (_state->calibStep == 1) {
+    _state->calibTempMin = note;
+    _state->calibStep = 2;
+    setFeedback("TERAZ PRAWY", 1500);
+  } else if (_state->calibStep == 2) {
+    uint8_t minN = _state->calibTempMin;
+    uint8_t maxN = note;
+    if (maxN < minN) {
+      uint8_t tmp = minN;
+      minN = maxN;
+      maxN = tmp;
+    }
+    _state->midiStart = minN;
+    _state->numKeys   = (uint8_t)constrain((int)maxN - (int)minN + 1, 12, 128);
+    _state->calibStep = 0;
+    resetSong();
+    setFeedback("SKALIBROWANO!", 1400);
   }
+}
 
-  // TRYB LIVE: brak partytury, brak oczekiwania i brak podpowiedzi
-  if (_state->gameMode == MODE_LIVE) {
-    _state->isWaiting = false;
-    _state->songFinished = false;
-    memset(_state->frame.wrongKeys, 0, sizeof(_state->frame.wrongKeys));
-    memset(_state->frame.earlyKeys, 0, sizeof(_state->frame.earlyKeys));
-    memset(_state->frame.upcomingKeys, 0, sizeof(_state->frame.upcomingKeys));
-    _state->frame.heldCount = 0;
-    _state->frame.hintNote = -1;
+void LearningEngine::handleLiveNoteOn(uint8_t note) {
+  uint32_t now = millis();
+  _state->frame.liveFade[note].active = false;
+  if (_state->liveEffect == LIVE_RIPPLE) {
+    triggerLiveRipple(note, now);
+  }
+}
 
-    uint32_t nowMs = millis();
-    for (uint8_t r = 0; r < 8; r++) {
-      if (_state->frame.liveRipples[r].active) {
-        if (nowMs - _state->frame.liveRipples[r].startMs >= _state->frame.liveRipples[r].durationMs) {
-          _state->frame.liveRipples[r].active = false;
+void LearningEngine::handleLiveNoteOff(uint8_t note) {
+  uint32_t now = millis();
+  if (_state->liveEffect == LIVE_FADE) {
+    _state->frame.liveFade[note].active    = true;
+    _state->frame.liveFade[note].releaseMs = now;
+  }
+}
+
+void LearningEngine::handleGameNoteOn(uint8_t note) {
+  if (_state->songFinished) return;
+
+  uint32_t now = millis();
+  int anchorIdx = findFirstUnhitNoteIndex();
+  if (anchorIdx < 0) return;
+
+  int matchedIdx = -1;
+  float bestDiff = 999.0f;
+
+  for (uint16_t i = (uint16_t)anchorIdx; i < _noteCount; i++) {
+    if (_notes[i].hit) continue;
+    if (_notes[i].note == note) {
+      float diff = fabsf(_virtualTime - _notes[i].startTime);
+      if (isInCurrentGroup(i, anchorIdx) || diff <= LATE_TOLERANCE_S) {
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          matchedIdx = (int)i;
         }
       }
     }
-    return;
-  }
-
-  int nextIdx = -1;
-  for (uint16_t i = 0; i < _noteCount; i++) {
-    if (!_notes[i].hit) {
-      nextIdx = i;
+    if (!isInCurrentGroup(i, anchorIdx) && _notes[i].startTime > _notes[anchorIdx].startTime + LATE_TOLERANCE_S) {
       break;
     }
   }
 
-  if (nextIdx == -1 && _noteCount > 0) {
-    _state->songFinished = true;
+  if (matchedIdx >= 0) {
+    _notes[matchedIdx].hit = true;
+    float expEnd = _notes[matchedIdx].startTime + _notes[matchedIdx].duration;
+    registerHeldNote(note, expEnd, _beatDuration, now);
+
+    if (_state->gameMode == MODE_WAIT) {
+      if (_waitElapsedS <= WAIT_FAST_MAX_S) {
+        _state->score += PTS_HIT_FAST;
+        setFeedback("HIT!", 650);
+      } else {
+        _state->score += PTS_HIT_LATE;
+        setFeedback("LATE!", 650);
+      }
+      _waitElapsedS = 0.0f;
+    } else {
+      if (bestDiff <= GOOD_WINDOW_S) {
+        _state->score += PTS_HIT_FAST;
+        setFeedback("PERFECT!", 650);
+      } else {
+        _state->score += PTS_GOOD;
+        setFeedback("GOOD!", 650);
+      }
+    }
+    updateHandHint(findFirstUnhitNoteIndex());
+    return;
   }
 
-  bool waiting = false;
-  if (_state->gameMode == MODE_WAIT && nextIdx >= 0) {
-    if (_virtualTime >= _notes[nextIdx].startTime) {
-      waiting = true;
-      _virtualTime = _notes[nextIdx].startTime;
+  for (uint16_t i = (uint16_t)anchorIdx; i < _noteCount; i++) {
+    if (!_notes[i].hit && _notes[i].note == note) {
+      float dtEarly = _notes[i].startTime - _virtualTime;
+      if (dtEarly > 0.0f && dtEarly <= EARLY_TOLERANCE_S) {
+        _earlyExpireMs[note] = now + EARLY_FLASH_MS;
+        setFeedback("ZA WCZESNIE!", 650);
+        return;
+      }
     }
   }
-  _state->isWaiting = waiting;
 
-  if (!waiting) {
-    _virtualTime += dt;
-  }
-
-  buildFrameData(nextIdx);
+  _wrongExpireMs[note] = now + WRONG_FLASH_MS;
+  setFeedback("WRONG KEY!", 550);
 }
 
-void LearningEngine::buildFrameData(int nextIdx) {
-  unsigned long now = millis();
+void LearningEngine::handleGameNoteOff(uint8_t note) {
+  int slot = -1;
+  for (uint8_t i = 0; i < 16; i++) {
+    if (_held[i].active && _held[i].note == note) {
+      slot = (int)i;
+      break;
+    }
+  }
+  if (slot < 0) return;
+
+  float expectedEnd = _held[slot].expectedEnd;
+  clearHeldNote(note);
+
+  float delta = _virtualTime - expectedEnd;
+  if (delta < -RELEASE_TOLERANCE_S) {
+    _state->score += PTS_HOLD_PARTIAL;
+    setFeedback("ZA WCZESNIE! +25", 700);
+  } else if (delta > RELEASE_BLINK_MAX_S) {
+    _state->score += PTS_HOLD_PARTIAL;
+    setFeedback("ZA DLUGO! +25", 700);
+  } else {
+    _state->score += PTS_HOLD_FULL;
+    setFeedback("HOLD OK!", 600);
+  }
+}
+
+void LearningEngine::registerHeldNote(uint8_t note, float expectedEnd, float beatDur, uint32_t nowMs) {
+  for (uint8_t i = 0; i < 16; i++) {
+    if (_held[i].active && _held[i].note == note) {
+      _held[i].expectedEnd  = expectedEnd;
+      _held[i].beatDuration = beatDur;
+      _held[i].hitTimeMs    = nowMs;
+      _held[i].overtimeLogged = false;
+      return;
+    }
+  }
+  for (uint8_t i = 0; i < 16; i++) {
+    if (!_held[i].active) {
+      _held[i].active       = true;
+      _held[i].note         = note;
+      _held[i].expectedEnd  = expectedEnd;
+      _held[i].beatDuration = beatDur;
+      _held[i].hitTimeMs    = nowMs;
+      _held[i].overtimeLogged = false;
+      return;
+    }
+  }
+}
+
+void LearningEngine::clearHeldNote(uint8_t note) {
+  for (uint8_t i = 0; i < 16; i++) {
+    if (_held[i].active && _held[i].note == note) {
+      _held[i].active = false;
+    }
+  }
+}
+
+void LearningEngine::triggerLiveRipple(uint8_t note, uint32_t nowMs) {
+  LiveRippleVisual& r = _state->frame.liveRipples[_rippleCursor];
+  r.active     = true;
+  r.note       = note;
+  r.startMs    = nowMs;
+  r.durationMs = 450;
+  _rippleCursor = (_rippleCursor + 1) % 8;
+}
+
+void LearningEngine::buildFrameData(uint32_t nowMs) {
   RenderFrameData& f = _state->frame;
 
-  memset(f.wrongKeys, 0, sizeof(f.wrongKeys));
-  memset(f.earlyKeys, 0, sizeof(f.earlyKeys));
+  memset(f.activeKeys,   0, sizeof(f.activeKeys));
+  memset(f.wrongKeys,    0, sizeof(f.wrongKeys));
+  memset(f.earlyKeys,    0, sizeof(f.earlyKeys));
   memset(f.upcomingKeys, 0, sizeof(f.upcomingKeys));
+  memset(f.upcomingCls,  0, sizeof(f.upcomingCls));
+  f.hintNote  = -1;
+  f.hintCls   = 0;
   f.heldCount = 0;
 
-  for (int i = 0; i < 128; i++) {
-    if (_wrongExpireMs[i] > now) f.wrongKeys[i] = true;
-    if (_earlyExpireMs[i] > now) f.earlyKeys[i] = true;
+  for (int n = 0; n < 128; n++) {
+    if (_pressedKeys[n]) f.activeKeys[n] = true;
+    if (_wrongExpireMs[n] > nowMs) f.wrongKeys[n] = true;
+    if (_earlyExpireMs[n] > nowMs) f.earlyKeys[n] = true;
   }
 
-  if (nextIdx >= 0) {
-    f.hintNote = _notes[nextIdx].note;
-    f.hintCls  = _notes[nextIdx].durClass;
-  } else {
-    f.hintNote = -1;
+  for (uint8_t s = 0; s < 8; s++) {
+    if (f.liveRipples[s].active && (nowMs - f.liveRipples[s].startMs >= f.liveRipples[s].durationMs)) {
+      f.liveRipples[s].active = false;
+    }
   }
 
-  for (uint16_t i = 0; i < _noteCount; i++) {
-    if (!_notes[i].hit && (int)i != nextIdx) {
-      float timeUntil = _notes[i].startTime - _virtualTime;
-      if (timeUntil > 0.0f && timeUntil <= _previewWindow) {
-        uint8_t n = _notes[i].note;
-        if (n < 128) {
-          f.upcomingKeys[n] = true;
-          f.upcomingCls[n]  = _notes[i].durClass;
-        }
+  if (_state->gameMode == MODE_LIVE) {
+    for (int n = 0; n < 128; n++) {
+      if (f.liveFade[n].active && (nowMs - f.liveFade[n].releaseMs >= _state->liveFadeMs)) {
+        f.liveFade[n].active = false;
+      }
+    }
+    return;
+  }
+
+  int anchorIdx = findFirstUnhitNoteIndex();
+  if (anchorIdx >= 0 && !_state->songFinished) {
+    f.hintNote = _notes[anchorIdx].note;
+    f.hintCls  = _notes[anchorIdx].durClass;
+
+    for (uint16_t i = (uint16_t)anchorIdx; i < _noteCount; i++) {
+      if (!isInCurrentGroup(i, anchorIdx)) break;
+      if (!_notes[i].hit && i != (uint16_t)anchorIdx) {
+        f.upcomingKeys[_notes[i].note] = true;
+        f.upcomingCls[_notes[i].note]  = _notes[i].durClass;
+      }
+    }
+
+    for (uint16_t i = (uint16_t)anchorIdx; i < _noteCount; i++) {
+      if (isInCurrentGroup(i, anchorIdx)) continue;
+      float dtStart = _notes[i].startTime - _virtualTime;
+      if (dtStart > 0.0f && dtStart <= 2.0f) {
+        f.upcomingKeys[_notes[i].note] = true;
+        f.upcomingCls[_notes[i].note]  = _notes[i].durClass;
       }
     }
   }
 
-  for (int key = 0; key < 128; key++) {
-    int16_t sIdx = _heldNoteIdx[key];
-    if (sIdx >= 0 && f.heldCount < 16) {
-      const SongNote& n = _notes[sIdx];
-      float elapsed = _virtualTime - n.startTime;
+  float beatSec = max(0.15f, _beatDuration);
+  for (uint8_t i = 0; i < 16; i++) {
+    if (!_held[i].active) continue;
+    if (f.heldCount >= 16) break;
 
-      HeldNoteVisual& hv = f.heldNotes[f.heldCount++];
-      hv.note = key;
-
-      if (elapsed < n.duration) {
-        float phase = (elapsed <= 0.0f) ? 0.0f : (fmodf(elapsed, _beatDuration) / _beatDuration);
-        hv.state    = HOLD_STATE_HOLD;
-        hv.phasePct = (uint8_t)constrain((int)(phase * 100.0f), 0, 100);
-      } else {
-        float over = elapsed - n.duration;
-        if (over < RELEASE_FLASH_S) {
-          hv.state = HOLD_STATE_RELEASE_NOW;
-        } else if (over < OVERTIME_BLINK_AFTER_S) {
-          hv.state = HOLD_STATE_OVER_QUIET;
-        } else {
-          hv.state = HOLD_STATE_OVER_BLINK;
-        }
-        hv.phasePct = 0;
-      }
+    float overTime = _virtualTime - _held[i].expectedEnd;
+    uint8_t st = HOLD_STATE_HOLD;
+    if (overTime > OVERTIME_BLINK_AFTER_S) {
+      st = HOLD_STATE_OVER_BLINK;
+    } else if (overTime > RELEASE_BLINK_MAX_S) {
+      st = HOLD_STATE_OVER_QUIET;
+    } else if (overTime > 0.0f) {
+      st = HOLD_STATE_RELEASE_NOW;
     }
+
+    float elapsed = max(0.0f, _virtualTime - (_held[i].expectedEnd - _beatDuration));
+    float phase   = fmodf(elapsed, beatSec) / beatSec;
+    uint8_t phasePct = (uint8_t)constrain((int)(phase * 100.0f), 0, 100);
+
+    f.heldNotes[f.heldCount].note     = _held[i].note;
+    f.heldNotes[f.heldCount].state    = st;
+    f.heldNotes[f.heldCount].phasePct = phasePct;
+    f.heldCount++;
   }
 }

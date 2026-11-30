@@ -47,7 +47,7 @@ enum HoldState : uint8_t {
 struct SongNote {
   uint8_t note;       // Numer nuty MIDI (0..127)
   float   startTime;  // Czas rozpoczecia [s]
-  float   duration;   // Czas trwania [s]
+  float   duration;  // Czas trwania [s]
   uint8_t durClass;   // Klasa dlugosci 0..3 (wyliczana automatycznie)
   bool    hit;        // Czy zostala juz trafiona
 };
@@ -125,6 +125,7 @@ struct SystemState {
   bool    isWaiting     = false;
   bool    songFinished  = false;
   char    feedbackText[18] = "GOTOWY";
+  char    handHint[16]     = "";
   unsigned long feedbackExpireMs = 0;
 
   // Zestaw danych dla LedController

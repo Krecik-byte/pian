@@ -213,7 +213,7 @@ void UiManager::renderHome() {
     display.print(_state->score);
 
     display.setTextSize(1);
-    display.setCursor(2, 37);
+    display.setCursor(2, 35);
     if (_state->songFinished) {
       display.print("KONIEC! [DOL]=RESTART");
     } else if (millis() < _state->feedbackExpireMs) {
@@ -221,6 +221,12 @@ void UiManager::renderHome() {
       display.print(_state->feedbackText);
     } else if (_state->isWaiting) {
       display.print("CZEKAM NA NUTE...");
+    }
+
+    if (_state->handHint[0] != '\0' && !_state->songFinished) {
+      display.setCursor(2, 43);
+      display.print("REKA: ");
+      display.print(_state->handHint);
     }
   }
 
