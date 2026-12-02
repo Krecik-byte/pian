@@ -67,12 +67,9 @@ bool LedController::blinkOn(uint16_t halfPeriodMs) {
 }
 
 uint32_t LedController::getDurationColor(uint8_t cls) {
-  switch (cls) {
-    case 0:  return strip.Color(150, 0, 255);
-    case 1:  return strip.Color(255, 0, 130);
-    case 2:  return strip.Color(255, 190, 0);
-    default: return strip.Color(200, 200, 200);
-  }
+  if (!_state) return strip.Color(200, 200, 200);
+  uint8_t c = (uint8_t)constrain((int)cls, 0, 3);
+  return strip.Color(_state->durR[c], _state->durG[c], _state->durB[c]);
 }
 
 void LedController::update() {
@@ -83,7 +80,6 @@ void LedController::update() {
   strip.setBrightness(_state->ledBrightness);
   strip.clear();
 
-  // Tecza na wcisnietym klawiszu: krzywa kwadratowa dla pelnego zakresu od wolnego do bardzo szybkiego
   auto getKeyRainbowColor = [&](uint8_t note, uint8_t subPixelOffset, uint32_t tMs) -> uint32_t {
     uint8_t spd = constrain(_state->rgbSpeed, (uint8_t)1, (uint8_t)20);
     uint32_t rate = (uint32_t)spd * (uint32_t)spd;
@@ -107,7 +103,7 @@ void LedController::update() {
 
   const RenderFrameData& f = _state->frame;
 
-  // TRYB LIVE: SOLID, FADE (z zadawanym czasem wygaszania) oraz RIPPLE
+  // TRYB LIVE: SOLID, FADE oraz RIPPLE
   if (_state->gameMode == MODE_LIVE) {
     if (_state->liveEffect == LIVE_RIPPLE) {
       uint32_t solidRipCol = strip.Color(_state->liveR, _state->liveG, _state->liveB);
@@ -171,6 +167,65 @@ void LedController::update() {
     return;
   }
 
+  // Uproszczony profil: aktualna nuta zielona (pulsuje), nastepna przygaszona zolta (bez dlugosci i hold)
+  if (_state->cuePreset == CUE_SIMPLE) {
+    if (f.nextNote >= 0 && f.nextNote < 128) {
+      int nextIdx = noteToLedIndex((uint8_t)f.nextNote);
+      if (nextIdx >= 0) {
+        uint32_t dimYellow = scaleColor(strip.Color(255, 210, 0), 45);
+        setA(nextIdx, dimYellow);
+        setB(nextIdx, dimYellow);
+      }
+    }
+
+    if (f.hintNote >= 0 && f.hintNote < 128) {
+      int hintIdx = noteToLedIndex((uint8_t)f.hintNote);
+      if (hintIdx >= 0) {
+        float angle = (now % 600) * (2.0f * PI / 600.0f);
+        uint8_t pulse = (uint8_t)(137.0f + 117.0f * sinf(angle));
+        uint32_t greenCol = strip.Color(0, pulse, 0);
+        setA(hintIdx, greenCol);
+        setB(hintIdx, greenCol);
+      }
+    }
+
+    for (int note = 0; note < 128; note++) {
+      if (f.activeKeys[note]) {
+        int idx = noteToLedIndex(note);
+        if (idx >= 0) {
+          uint32_t actCol = _state->rgbEnabled ? getKeyRainbowColor((uint8_t)note, 0, now) : strip.Color(0, 200, 255);
+          setA(idx, actCol);
+          setB(idx, actCol);
+        }
+      }
+    }
+
+    if (blinkOn(EARLY_BLINK_HALF_MS)) {
+      for (int note = 0; note < 128; note++) {
+        if (f.earlyKeys[note]) {
+          int idx = noteToLedIndex(note);
+          if (idx >= 0) {
+            setA(idx, strip.Color(255, 0, 0));
+            setB(idx, strip.Color(255, 0, 0));
+          }
+        }
+      }
+    }
+
+    for (int note = 0; note < 128; note++) {
+      if (f.wrongKeys[note]) {
+        int idx = noteToLedIndex(note);
+        if (idx >= 0) {
+          setA(idx, strip.Color(255, 0, 0));
+          setB(idx, strip.Color(255, 0, 0));
+        }
+      }
+    }
+
+    strip.show();
+    return;
+  }
+
   const uint32_t DEFAULT_HOLD_COLOR = strip.Color(0, 200, 255);
   const uint32_t STOP_COLOR         = strip.Color(255, 0, 0);
 
@@ -197,7 +252,7 @@ void LedController::update() {
     }
   }
 
-  // 2. Wcisniete klawisze przez gracza (RGB tylko na wcisnietym klawiszu)
+  // 2. Wcisniete klawisze przez gracza
   for (int note = 0; note < 128; note++) {
     if (f.activeKeys[note]) {
       int idx = noteToLedIndex(note);
@@ -210,7 +265,7 @@ void LedController::update() {
     }
   }
 
-  // 3. Trzymane nuty (RGB tylko na trzymanym klawiszu)
+  // 3. Trzymane nuty
   if (_state->holdCueEnabled) {
     for (uint8_t i = 0; i < f.heldCount; i++) {
       const HeldNoteVisual& h = f.heldNotes[i];

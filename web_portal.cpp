@@ -20,9 +20,10 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   .stat-val { font-size: 1.3rem; font-weight: 700; color: var(--accent); }
   .stat-lbl { font-size: 0.72rem; color: #94a3b8; margin-top: 2px; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-  .finger-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 10px; text-align: center; }
+  .finger-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 8px; text-align: center; }
+  .dur-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 8px; text-align: center; }
   .finger-box { background: #0f172a; border-radius: 8px; padding: 8px 4px; }
-  .finger-box span { display: block; font-size: 0.75rem; color: #cbd5e1; margin-bottom: 4px; font-weight: 600; }
+  .finger-box span { display: block; font-size: 0.72rem; color: #cbd5e1; margin-bottom: 4px; font-weight: 600; }
   button { background: #334155; color: white; border: none; padding: 10px 12px; border-radius: 8px; font-weight: 600; cursor: pointer; flex: 1; font-size: 0.82rem; }
   button.active { background: var(--green); color: #052e16; }
   button.primary { background: var(--accent); color: #0f172a; }
@@ -109,6 +110,11 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
   <div class="card">
     <div class="card-title">5. Wskazówki dydaktyczne LED (nauczyciel)</div>
     <div class="row">
+      <button id="btnPresetDef" onclick="sendCtrl('preset=0')">PROFIL: DOMYŚLNY</button>
+      <button id="btnPresetSim" onclick="sendCtrl('preset=1')">PROFIL: TYLKO TERAZ/NASTĘPNA</button>
+    </div>
+
+    <div class="row" style="margin-top: 8px;">
       <button id="btnFin" onclick="toggleFlag('fin')">PALCE (1-5): WYŁ</button>
       <button id="btnDur" onclick="toggleFlag('dur')">DŁUGOŚĆ NUT: WYŁ</button>
       <button id="btnVel" onclick="toggleFlag('vel')">DYNAMIKA VEL: WYŁ</button>
@@ -122,6 +128,14 @@ static const char INDEX_HTML[] PROGMEM = R"rawliteral(
       <div class="finger-box"><span>P3</span><input type="color" id="finCol3" value="#b432ff" onchange="applyFingerColor(3)"></div>
       <div class="finger-box"><span>P4</span><input type="color" id="finCol4" value="#ff8c28" onchange="applyFingerColor(4)"></div>
       <div class="finger-box"><span>P5</span><input type="color" id="finCol5" value="#ff3ca0" onchange="applyFingerColor(5)"></div>
+    </div>
+
+    <label>Kolory długości nut (0 = krótka, 1 = ćwierć, 2 = pół, 3 = długa):</label>
+    <div class="dur-grid">
+      <div class="finger-box"><span>D0</span><input type="color" id="durCol0" value="#9600ff" onchange="applyDurColor(0)"></div>
+      <div class="finger-box"><span>D1</span><input type="color" id="durCol1" value="#ff0082" onchange="applyDurColor(1)"></div>
+      <div class="finger-box"><span>D2</span><input type="color" id="durCol2" value="#ffbe00" onchange="applyDurColor(2)"></div>
+      <div class="finger-box"><span>D3</span><input type="color" id="durCol3" value="#c8c8c8" onchange="applyDurColor(3)"></div>
     </div>
   </div>
 
@@ -190,6 +204,13 @@ function applyFingerColor(idx) {
     .finally(() => { setTimeout(() => { colorEditing = false; pollState(); }, 400); });
 }
 
+function applyDurColor(idx) {
+  colorEditing = true;
+  const c = hexToRgb(document.getElementById('durCol' + idx).value);
+  fetch(`/api/ctrl?d${idx}r=${c.r}&d${idx}g=${c.g}&d${idx}b=${c.b}`)
+    .finally(() => { setTimeout(() => { colorEditing = false; pollState(); }, 400); });
+}
+
 function applyKeys() {
   const s = document.getElementById('midiStart').value;
   const k = document.getElementById('numKeys').value;
@@ -199,6 +220,7 @@ function applyKeys() {
 function pollState() {
   fetch('/api/state').then(r => r.json()).then(d => {
     const modes = ['WAIT', 'FLOW', 'LIVE'];
+    const preset = d.preset || 0;
     curRgb = !!d.rgb;
     curBl  = !!d.bl;
     flags.fin  = !!d.fin;
@@ -212,6 +234,8 @@ function pollState() {
     document.getElementById('btnWait').className = d.mode === 0 ? 'active' : '';
     document.getElementById('btnFlow').className = d.mode === 1 ? 'active' : '';
     document.getElementById('btnLive').className = d.mode === 2 ? 'active' : '';
+    document.getElementById('btnPresetDef').className = preset === 0 ? 'active' : '';
+    document.getElementById('btnPresetSim').className = preset === 1 ? 'active' : '';
     document.getElementById('btnRgb').className = curRgb ? 'active' : '';
     document.getElementById('btnRgb').innerText = 'RGB KLAWISZY: ' + (curRgb ? 'WŁ' : 'WYŁ');
     document.getElementById('btnBl').className = curBl ? 'active' : '';
@@ -234,6 +258,15 @@ function pollState() {
         const rgb = d.fcols[i];
         if (Array.isArray(rgb) && rgb.length === 3) {
           document.getElementById('finCol' + (i + 1)).value = rgbToHex(rgb[0], rgb[1], rgb[2]);
+        }
+      }
+    }
+
+    if (!colorEditing && Array.isArray(d.dcols) && d.dcols.length === 4) {
+      for (let i = 0; i < 4; i++) {
+        const rgb = d.dcols[i];
+        if (Array.isArray(rgb) && rgb.length === 3) {
+          document.getElementById('durCol' + i).value = rgbToHex(rgb[0], rgb[1], rgb[2]);
         }
       }
     }
@@ -357,11 +390,12 @@ void WebPortal::handleRoot() {
 void WebPortal::handleState() {
   if (!_state) return;
   uint16_t bpm = _engine ? _engine->getBpm() : 120;
-  char buf[420];
+  char buf[540];
   snprintf(buf, sizeof(buf),
-           "{\"score\":%ld,\"mode\":%u,\"fb\":\"%s\",\"rgb\":%u,\"bl\":%u,\"liveeff\":%u,\"bpm\":%u,\"fin\":%u,\"dur\":%u,\"vel\":%u,\"hold\":%u,\"fcols\":[[%u,%u,%u],[%u,%u,%u],[%u,%u,%u],[%u,%u,%u],[%u,%u,%u]]}",
+           "{\"score\":%ld,\"mode\":%u,\"preset\":%u,\"fb\":\"%s\",\"rgb\":%u,\"bl\":%u,\"liveeff\":%u,\"bpm\":%u,\"fin\":%u,\"dur\":%u,\"vel\":%u,\"hold\":%u,\"fcols\":[[%u,%u,%u],[%u,%u,%u],[%u,%u,%u],[%u,%u,%u],[%u,%u,%u]],\"dcols\":[[%u,%u,%u],[%u,%u,%u],[%u,%u,%u],[%u,%u,%u]]}",
            (long)_state->score,
            _state->gameMode,
+           _state->cuePreset,
            _state->feedbackText,
            _state->rgbEnabled ? 1 : 0,
            _state->backlightEnabled ? 1 : 0,
@@ -375,7 +409,11 @@ void WebPortal::handleState() {
            _state->fingerR[1], _state->fingerG[1], _state->fingerB[1],
            _state->fingerR[2], _state->fingerG[2], _state->fingerB[2],
            _state->fingerR[3], _state->fingerG[3], _state->fingerB[3],
-           _state->fingerR[4], _state->fingerG[4], _state->fingerB[4]);
+           _state->fingerR[4], _state->fingerG[4], _state->fingerB[4],
+           _state->durR[0], _state->durG[0], _state->durB[0],
+           _state->durR[1], _state->durG[1], _state->durB[1],
+           _state->durR[2], _state->durG[2], _state->durB[2],
+           _state->durR[3], _state->durG[3], _state->durB[3]);
   _server.send(200, "application/json", buf);
 }
 
@@ -388,6 +426,9 @@ void WebPortal::handleControl() {
     if (newMode != MODE_LIVE) {
       _engine->resetSong();
     }
+  }
+  if (_server.hasArg("preset")) {
+    _state->cuePreset = (uint8_t)constrain(_server.arg("preset").toInt(), 0, 1);
   }
   if (_server.hasArg("bpm")) {
     uint16_t bpm = (uint16_t)constrain(_server.arg("bpm").toInt(), 50, 200);
@@ -452,6 +493,15 @@ void WebPortal::handleControl() {
     if (_server.hasArg(kr)) _state->fingerR[i] = (uint8_t)constrain(_server.arg(kr).toInt(), 0, 255);
     if (_server.hasArg(kg)) _state->fingerG[i] = (uint8_t)constrain(_server.arg(kg).toInt(), 0, 255);
     if (_server.hasArg(kb)) _state->fingerB[i] = (uint8_t)constrain(_server.arg(kb).toInt(), 0, 255);
+  }
+  for (uint8_t i = 0; i < 4; i++) {
+    char kr[6], kg[6], kb[6];
+    snprintf(kr, sizeof(kr), "d%ur", (unsigned)i);
+    snprintf(kg, sizeof(kg), "d%ug", (unsigned)i);
+    snprintf(kb, sizeof(kb), "d%ub", (unsigned)i);
+    if (_server.hasArg(kr)) _state->durR[i] = (uint8_t)constrain(_server.arg(kr).toInt(), 0, 255);
+    if (_server.hasArg(kg)) _state->durG[i] = (uint8_t)constrain(_server.arg(kg).toInt(), 0, 255);
+    if (_server.hasArg(kb)) _state->durB[i] = (uint8_t)constrain(_server.arg(kb).toInt(), 0, 255);
   }
   if (_server.hasArg("start")) {
     _state->midiStart = (uint8_t)constrain(_server.arg("start").toInt(), 0, 127);

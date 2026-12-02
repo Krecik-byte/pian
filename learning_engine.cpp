@@ -286,9 +286,10 @@ void LearningEngine::update(float dt) {
     }
   }
 
+  bool allowHold = (_state->cuePreset != CUE_SIMPLE) && _state->holdCueEnabled;
   for (uint8_t i = 0; i < 16; i++) {
     if (_held[i].active && !_held[i].overtimeLogged) {
-      if (_state->holdCueEnabled && _virtualTime > _held[i].expectedEnd + OVERTIME_BLINK_AFTER_S) {
+      if (allowHold && _virtualTime > _held[i].expectedEnd + OVERTIME_BLINK_AFTER_S) {
         _held[i].overtimeLogged = true;
         setFeedback("PUSZCZ NUTE!", 700);
       }
@@ -448,7 +449,7 @@ void LearningEngine::handleGameNoteOff(uint8_t note) {
   float expectedEnd = _held[slot].expectedEnd;
   clearHeldNote(note);
 
-  if (_state && !_state->holdCueEnabled) {
+  if (_state && (_state->cuePreset == CUE_SIMPLE || !_state->holdCueEnabled)) {
     return;
   }
 
@@ -521,6 +522,7 @@ void LearningEngine::buildFrameData(uint32_t nowMs) {
   f.hintCls    = 0;
   f.hintVel    = 90;
   f.hintFinger = 1;
+  f.nextNote   = -1;
   f.heldCount  = 0;
 
   for (int n = 0; n < 128; n++) {
@@ -552,7 +554,12 @@ void LearningEngine::buildFrameData(uint32_t nowMs) {
     f.hintFinger = computeFingerForNote(_notes, _noteCount, anchorIdx, (uint16_t)anchorIdx);
 
     for (uint16_t i = (uint16_t)anchorIdx; i < _noteCount; i++) {
-      if (!isInCurrentGroup(i, anchorIdx)) break;
+      if (!isInCurrentGroup(i, anchorIdx)) {
+        if (!_notes[i].hit && f.nextNote < 0) {
+          f.nextNote = _notes[i].note;
+        }
+        break;
+      }
       if (!_notes[i].hit && i != (uint16_t)anchorIdx) {
         uint8_t k = _notes[i].note;
         f.upcomingKeys[k] = true;
@@ -575,7 +582,7 @@ void LearningEngine::buildFrameData(uint32_t nowMs) {
     }
   }
 
-  if (!_state->holdCueEnabled) {
+  if (_state->cuePreset == CUE_SIMPLE || !_state->holdCueEnabled) {
     return;
   }
 

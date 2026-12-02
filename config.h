@@ -28,6 +28,12 @@ enum GameMode : uint8_t {
   MODE_LIVE = 2  // Swobodna gra bez pliku MIDI: podswietla tylko wcisniete klawisze
 };
 
+// --- PROFIL WSKAZOWEK NA TASMIE LED ---
+enum CuePreset : uint8_t {
+  CUE_DEFAULT = 0, // Domyslny sposob dzialania urzadzenia
+  CUE_SIMPLE  = 1  // Uproszczony: biezaca zielona, nastepna przygaszona zolta (bez dlugosci i hold)
+};
+
 // --- EFEKTY W TRYBIE LIVE ---
 enum LiveEffectMode : uint8_t {
   LIVE_SOLID  = 0, // Swieci podczas trzymania, gasnie od razu po puszczeniu
@@ -87,6 +93,8 @@ struct RenderFrameData {
   uint8_t hintVel           = 90;
   uint8_t hintFinger        = 1;
 
+  int     nextNote          = -1; // Najblizsza nastepna nuta po biezacej grupie
+
   HeldNoteVisual heldNotes[16];
   uint8_t heldCount         = 0;
 
@@ -98,6 +106,7 @@ struct RenderFrameData {
 struct SystemState {
   // Ustawienia i kalibracja
   uint8_t gameMode      = MODE_WAIT;
+  uint8_t cuePreset     = CUE_DEFAULT;
   uint8_t ledBrightness = 50;   // Bezpieczna domyslna jasnosc przy zasilaniu z USB
   uint8_t midiStart     = 36;   // Domyslnie C2 (zmieniane przez kalibracje)
   uint8_t numKeys       = 61;   // Domyslnie 5 oktaw (zmieniane przez kalibracje)
@@ -130,6 +139,11 @@ struct SystemState {
   uint8_t  fingerR[5] = {255, 50,  180, 255, 255};
   uint8_t  fingerG[5] = {180, 180, 50,  140, 60};
   uint8_t  fingerB[5] = {40,  255, 255, 40,  160};
+
+  // Kolory dla klas dlugosci nut 0..3 (R, G, B)
+  uint8_t  durR[4] = {150, 255, 255, 200};
+  uint8_t  durG[4] = {0,   0,   190, 200};
+  uint8_t  durB[4] = {255, 130, 0,   200};
 
   // Stan kalibracji (0 = brak, 1 = czekam na lewy klawisz, 2 = czekam na prawy)
   uint8_t calibStep     = 0;
